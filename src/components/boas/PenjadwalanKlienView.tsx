@@ -26,6 +26,7 @@ import {
   ChevronDown,
   ChevronUp,
   HeartHandshake,
+  Heart,
   CalendarClock
 } from 'lucide-react';
 import { PenjadwalanKlien, FormulirKlien, DaftarKonselor, TipeKlien, StatusTriase } from '../../types';
@@ -89,6 +90,8 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
     nama: '',
     pj_konselor: daftarKonselor[0]?.nama || '',
     tanggal_jadwal: new Date().toISOString().split('T')[0],
+    jam_mulai: '09:00',
+    jam_selesai: '10:00',
     jam_sesi: '09:00 - 10:00',
     tgl_masuk: new Date().toISOString().split('T')[0],
     alamat: '',
@@ -123,6 +126,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
     tanda_masalah: '',
     terakhir_ke_psikolog_psikiater: '',
     history_psikolog_psikiater_lama: '',
+    riwayat_obat: '',
     file_bukti_pembayaran: '',
     informed_consent: true,
   };
@@ -230,8 +234,11 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
       ...defaultFormData,
       pj_konselor: daftarKonselor[0]?.nama || 'Konselor Utama',
       tanggal_jadwal: new Date().toISOString().split('T')[0],
+      jam_mulai: '09:00',
+      jam_selesai: '10:00',
       jam_sesi: '09:00 - 10:00',
       status_triase: 'Belum Ditentukan',
+      riwayat_obat: '',
     });
     setIsModalOpen(true);
   };
@@ -240,11 +247,18 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
     setEditingItem(item);
     setInputMethod('manual');
     setFetchNotification(null);
+    const jamSesiStr = item.jam_sesi || '09:00 - 10:00';
+    const parts = jamSesiStr.split('-').map((s) => s.trim());
+    const initialStart = item.jam_mulai || parts[0] || '09:00';
+    const initialEnd = item.jam_selesai || parts[1] || '10:00';
+
     setFormData({
       nama: item.nama || '',
       pj_konselor: item.pj_konselor || daftarKonselor[0]?.nama || '',
       tanggal_jadwal: item.tanggal_jadwal || item.tgl_masuk || new Date().toISOString().split('T')[0],
-      jam_sesi: item.jam_sesi || '09:00 - 10:00',
+      jam_mulai: initialStart,
+      jam_selesai: initialEnd,
+      jam_sesi: `${initialStart} - ${initialEnd}`,
       tgl_masuk: item.tgl_masuk || new Date().toISOString().split('T')[0],
       alamat: item.alamat || '',
       email: item.email || '',
@@ -282,6 +296,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
       tanda_masalah: item.tanda_masalah || '',
       terakhir_ke_psikolog_psikiater: item.terakhir_ke_psikolog_psikiater || '',
       history_psikolog_psikiater_lama: item.history_psikolog_psikiater_lama || '',
+      riwayat_obat: item.riwayat_obat || '',
       file_bukti_pembayaran: item.file_bukti_pembayaran || '',
       informed_consent: item.informed_consent ?? true,
     });
@@ -301,10 +316,60 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
     e.preventDefault();
     if (!formData.nama.trim()) return;
 
-    if (editingItem) {
-      await onEdit(editingItem.id, formData);
+    const startH = formData.jam_mulai || '09:00';
+    const endH = formData.jam_selesai || '10:00';
+    const combinedJamSesi = `${startH} - ${endH}`;
+
+    let payload: any;
+    if (formData.tipe_klien === 'Klien Ruth') {
+      payload = {
+        ...formData,
+        nama: formData.nama.trim(),
+        nama_lengkap: formData.nama.trim(),
+        nama_panggilan: (formData.nama_panggilan || '').trim(),
+        kelamin: 'P', // Selalu perempuan untuk klien RUTH
+        jam_mulai: startH,
+        jam_selesai: endH,
+        jam_sesi: combinedJamSesi,
+        usia: formData.usia !== '' ? Number(formData.usia) : null,
+        agama: formData.agama ? formData.agama.trim() : null,
+        status_mengandung: formData.status_mengandung ? formData.status_mengandung.trim() : null,
+        // Sisanya null di database agar arsitektur database tetap sama
+        no_wa: null,
+        email: null,
+        tempat_tanggal_lahir: null,
+        alamat: null,
+        pendidikan_terakhir: null,
+        pekerjaan: null,
+        nama_instansi: null,
+        semester_kelas: null,
+        status_perkawinan: null,
+        status_orang_tua: null,
+        anak_keberapa: null,
+        tinggal_dengan_siapa: null,
+        permintaan_atas_siapa: null,
+        suku_bangsa: null,
+        masalah_utama: 'Klien RUTH',
+        tanda_masalah: null,
+        terakhir_ke_psikolog_psikiater: null,
+        history_psikolog_psikiater_lama: null,
+        riwayat_obat: null,
+        file_bukti_pembayaran: null,
+      };
     } else {
-      await onAdd(formData);
+      payload = {
+        ...formData,
+        jam_mulai: startH,
+        jam_selesai: endH,
+        jam_sesi: combinedJamSesi,
+        usia: formData.usia !== '' ? Number(formData.usia) : 0,
+      };
+    }
+
+    if (editingItem) {
+      await onEdit(editingItem.id, payload);
+    } else {
+      await onAdd(payload);
     }
     setIsModalOpen(false);
   };
@@ -1013,7 +1078,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                 </p>
               </div>
 
-              {/* 4. Jadwal Sesi: Tanggal, Durasi & Waktu */}
+              {/* 4. Jadwal Sesi: Tanggal, Jam Mulai & Jam Selesai Terpisah */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">Tanggal Jadwal Konseling *</label>
@@ -1026,54 +1091,38 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">Durasi Sesi Konseling *</label>
-                  <select
-                    value={sessionDurationMinutes}
-                    onChange={(e) => handleDurationChange(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-white border border-purple-300 rounded-xl text-xs font-semibold text-[#3E0F8D] focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
-                  >
-                    <option value={60}>1 Jam (Standar BOAS - Default)</option>
-                    <option value={90}>1 Jam 30 Menit</option>
-                    <option value={45}>45 Menit</option>
-                    <option value={120}>2 Jam</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">Jam Sesi Konseling *</label>
+                  <label className="block font-bold text-gray-700 mb-1">Jam Mulai Konseling *</label>
                   <input
-                    type="text"
+                    type="time"
                     required
-                    value={formData.jam_sesi}
-                    onChange={(e) => setFormData({ ...formData, jam_sesi: e.target.value })}
-                    placeholder="Contoh: 09:00 - 10:00"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono font-bold text-[#3E0F8D] focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                    value={formData.jam_mulai}
+                    onChange={(e) => {
+                      const newStart = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        jam_mulai: newStart,
+                        jam_sesi: `${newStart} - ${prev.jam_selesai || '10:00'}`,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 border border-purple-300 rounded-xl text-xs font-mono font-bold text-[#3E0F8D] focus:ring-2 focus:ring-[#9564DD] focus:outline-none bg-white"
                   />
                 </div>
-              </div>
-
-              {/* Preset Jam Sesi Quick Buttons (Default 1 Jam = 60 Menit) */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold text-gray-500 block">
-                  Pilihan Cepat Slot Jam ({sessionDurationMinutes === 60 ? 'Default 1 Jam' : `${sessionDurationMinutes} Menit`}):
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {['08:00', '09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00', '19:00'].map((startTime) => {
-                    const slotStr = `${startTime} - ${calculateEndTime(startTime, sessionDurationMinutes)}`;
-                    return (
-                      <button
-                        key={startTime}
-                        type="button"
-                        onClick={() => setFormData({ ...formData, jam_sesi: slotStr })}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-mono font-semibold transition-all border cursor-pointer ${
-                          formData.jam_sesi === slotStr
-                            ? 'bg-[#3E0F8D] text-white border-[#3E0F8D]'
-                            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                        }`}
-                      >
-                        {slotStr}
-                      </button>
-                    );
-                  })}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Jam Selesai Konseling *</label>
+                  <input
+                    type="time"
+                    required
+                    value={formData.jam_selesai}
+                    onChange={(e) => {
+                      const newEnd = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        jam_selesai: newEnd,
+                        jam_sesi: `${prev.jam_mulai || '09:00'} - ${newEnd}`,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 border border-purple-300 rounded-xl text-xs font-mono font-bold text-[#3E0F8D] focus:ring-2 focus:ring-[#9564DD] focus:outline-none bg-white"
+                  />
                 </div>
               </div>
 
@@ -1189,8 +1238,103 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                 />
               </div>
 
-              {/* Kontak Klien Ringkas */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-100">
+              {/* CONDITIONAL: KHUSUS KLIEN RUTH (HANYA DATA ESENSIAL) vs KLIEN EXTERNAL */}
+              {formData.tipe_klien === 'Klien Ruth' ? (
+                <div className="pt-4 border-t border-amber-200">
+                  <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-3.5">
+                    <div className="flex items-center space-x-2 pb-2 border-b border-amber-200">
+                      <Heart className="w-4 h-4 text-amber-700" />
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-amber-950">
+                        Data Konfidensial Klien RUTH
+                      </h4>
+                    </div>
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      Sesuai privasi yayasan, hanya 5 data esensial yang dicatat: <strong>Nama Lengkap, Nama Panggilan, Usia, Agama, dan Saat Masuk RUTH Mengandung Berapa Bulan</strong>. Jenis kelamin otomatis Perempuan (P). Seluruh data non-esensial disimpan kosong (null) di database tanpa mengubah arsitektur tabel.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1">Nama Panggilan *</label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.nama_panggilan}
+                          onChange={(e) => setFormData({ ...formData, nama_panggilan: e.target.value })}
+                          placeholder="Nama panggilan..."
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none font-semibold text-gray-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1">Usia (Tahun) *</label>
+                        <input
+                          type="number"
+                          required
+                          min={0}
+                          value={formData.usia}
+                          onChange={(e) => setFormData({ ...formData, usia: e.target.value === '' ? '' : Number(e.target.value) })}
+                          placeholder="Contoh: 19"
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none font-semibold text-gray-900"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1">Agama *</label>
+                        <input
+                          type="text"
+                          required
+                          list="ruth-sched-agama-opts"
+                          value={formData.agama}
+                          onChange={(e) => setFormData({ ...formData, agama: e.target.value })}
+                          placeholder="Pilih atau ketik agama..."
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none font-semibold text-gray-900"
+                        />
+                        <datalist id="ruth-sched-agama-opts">
+                          <option value="Kristen Protestan" />
+                          <option value="Katolik" />
+                          <option value="Islam" />
+                          <option value="Hindu" />
+                          <option value="Buddha" />
+                          <option value="Konghucu" />
+                        </datalist>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1">
+                          Saat Masuk RUTH Mengandung Berapa Bulan *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          list="ruth-sched-kandungan-opts"
+                          value={formData.status_mengandung}
+                          onChange={(e) => setFormData({ ...formData, status_mengandung: e.target.value })}
+                          placeholder="Contoh: 3 Bulan / 4 Bulan / Pasca Melahirkan"
+                          className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-bold text-emerald-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        />
+                        <datalist id="ruth-sched-kandungan-opts">
+                          <option value="1 Bulan" />
+                          <option value="2 Bulan" />
+                          <option value="3 Bulan" />
+                          <option value="4 Bulan" />
+                          <option value="5 Bulan" />
+                          <option value="6 Bulan" />
+                          <option value="7 Bulan" />
+                          <option value="8 Bulan" />
+                          <option value="9 Bulan" />
+                          <option value="Trimester 1" />
+                          <option value="Trimester 2" />
+                          <option value="Trimester 3" />
+                          <option value="Pasca Melahirkan" />
+                        </datalist>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Kontak Klien Ringkas */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-100">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">No. WhatsApp Klien</label>
                   <input
@@ -1342,7 +1486,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                       </div>
                     </div>
 
-                    <div className={`grid ${formData.tipe_klien === 'Klien Ruth' ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
+                    <div className="grid grid-cols-1 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-gray-700 mb-1">Status Perkawinan</label>
                         <select
@@ -1356,22 +1500,6 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                           <option value="Cerai Mati">Cerai Mati</option>
                         </select>
                       </div>
-                      {formData.tipe_klien === 'Klien Ruth' && (
-                        <div>
-                          <label className="block text-xs font-bold text-gray-700 mb-1">Status Mengandung / Hamil</label>
-                          <select
-                            value={formData.status_mengandung}
-                            onChange={(e) => setFormData({ ...formData, status_mengandung: e.target.value })}
-                            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
-                          >
-                            <option value="Tidak">Tidak</option>
-                            <option value="Trimester 1">Trimester 1</option>
-                            <option value="Trimester 2">Trimester 2</option>
-                            <option value="Trimester 3">Trimester 3</option>
-                            <option value="Pasca Melahirkan">Pasca Melahirkan</option>
-                          </select>
-                        </div>
-                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
@@ -1476,6 +1604,20 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                       />
                     </div>
 
+                    <div>
+                      <label className="block text-xs font-bold text-amber-900 mb-1 flex items-center space-x-1.5">
+                        <span>💊 Riwayat Obat / Resep Sebelumnya</span>
+                        <span className="font-normal text-gray-500 text-[11px]">(Diperlukan untuk mengetahui obat yang pernah digunakan dari konselor/psikiater sebelumnya)</span>
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={formData.riwayat_obat}
+                        onChange={(e) => setFormData({ ...formData, riwayat_obat: e.target.value })}
+                        placeholder="Riwayat obat / resep / psikofarmaka yang pernah digunakan dari konselor atau psikiater sebelumnya..."
+                        className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      />
+                    </div>
+
                     <div className="flex items-center space-x-2 pt-1">
                       <input
                         type="checkbox"
@@ -1490,6 +1632,8 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                     </div>
                   </div>
                 </div>
+              </>
+            )}
 
                 <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 text-xs text-purple-900 flex items-start space-x-2">
                   <CheckCircle2 className="w-4 h-4 text-[#3E0F8D] shrink-0 mt-0.5" />
@@ -1549,143 +1693,231 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
             </div>
 
             <div className="p-6 overflow-y-auto space-y-5 text-xs text-gray-700">
-              {/* Identitas Kontak */}
-              <div>
-                <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
-                  <User className="w-4 h-4 text-[#3E0F8D]" />
-                  <span>Kontak & Registrasi</span>
-                </h4>
-                <div className="grid grid-cols-2 gap-2 bg-purple-50/50 p-3 rounded-xl border border-purple-100">
-                  <div>
-                    <span className="font-medium text-gray-500">Nama Panggilan:</span>{' '}
-                    <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.nama_panggilan || '-', isMaskedPHI)}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Nomor WhatsApp:</span>{' '}
-                    <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.no_wa || '-', isMaskedPHI)}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Email:</span>{' '}
-                    <span className="font-semibold text-gray-900">{maskEmail(detailPenjadwalanModal.email, isMaskedPHI)}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Tanggal Registrasi:</span>{' '}
-                    <span className="font-semibold text-gray-900">{formatDate(detailPenjadwalanModal.tgl_masuk)}</span>
-                  </div>
-                  <div className="col-span-2">
-                    <span className="font-medium text-gray-500">Alamat Tempat Tinggal:</span>{' '}
-                    <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.alamat, isMaskedPHI)}</span>
-                  </div>
-                </div>
-              </div>
+              {detailPenjadwalanModal.tipe_klien === 'Klien Ruth' ? (
+                /* ======================================================================= */
+                /* MODAL DETAIL KHUSUS KLIEN RUTH (5 DATA ESENSIAL & KONFIDENSIAL)        */
+                /* ======================================================================= */
+                <div className="space-y-4">
+                  <div className="p-4 bg-amber-50/80 border border-amber-200 rounded-2xl space-y-3.5">
+                    <div className="flex items-center space-x-2 text-amber-950 border-b border-amber-200 pb-2">
+                      <Heart className="w-4 h-4 text-amber-700" />
+                      <h4 className="text-xs font-black uppercase tracking-wider">
+                        Data Konfidensial Klien RUTH
+                      </h4>
+                    </div>
 
-              {/* Data Demografi & Etnisitas */}
-              <div>
-                <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
-                  <Users className="w-4 h-4 text-[#3E0F8D]" />
-                  <span>Data Demografi & Etnisitas (Suku Bangsa, Agama, dll.)</span>
-                </h4>
-                <div className="grid grid-cols-2 gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
-                  <div>
-                    <span className="font-medium text-gray-500">Suku Bangsa:</span>{' '}
-                    <span className="font-bold text-[#3E0F8D]">{detailPenjadwalanModal.suku_bangsa || '-'}</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="bg-white p-2.5 rounded-xl border border-amber-200">
+                        <span className="font-semibold text-amber-900 block text-[11px] mb-0.5">1. Nama Lengkap:</span>
+                        <span className="font-bold text-gray-900 text-sm">{maskPHI(detailPenjadwalanModal.nama, isMaskedPHI)}</span>
+                      </div>
+                      <div className="bg-white p-2.5 rounded-xl border border-amber-200">
+                        <span className="font-semibold text-amber-900 block text-[11px] mb-0.5">2. Nama Panggilan:</span>
+                        <span className="font-bold text-gray-900 text-sm">{maskPHI(detailPenjadwalanModal.nama_panggilan || '-', isMaskedPHI)}</span>
+                      </div>
+                      <div className="bg-white p-2.5 rounded-xl border border-amber-200">
+                        <span className="font-semibold text-amber-900 block text-[11px] mb-0.5">Jenis Kelamin:</span>
+                        <span className="font-bold text-[#3E0F8D]">Perempuan (P) [Kerahasiaan Yayasan]</span>
+                      </div>
+                      <div className="bg-white p-2.5 rounded-xl border border-amber-200">
+                        <span className="font-semibold text-amber-900 block text-[11px] mb-0.5">3. Usia:</span>
+                        <span className="font-bold text-gray-900">
+                          {detailPenjadwalanModal.usia !== undefined && detailPenjadwalanModal.usia !== '' && detailPenjadwalanModal.usia !== null
+                            ? `${detailPenjadwalanModal.usia} Tahun`
+                            : '-'}
+                        </span>
+                      </div>
+                      <div className="bg-white p-2.5 rounded-xl border border-amber-200">
+                        <span className="font-semibold text-amber-900 block text-[11px] mb-0.5">4. Agama:</span>
+                        <span className="font-bold text-gray-900">{detailPenjadwalanModal.agama || '-'}</span>
+                      </div>
+                      <div className="bg-emerald-50 p-2.5 rounded-xl border border-emerald-300">
+                        <span className="font-semibold text-emerald-900 block text-[11px] mb-0.5">5. Saat Masuk RUTH Mengandung:</span>
+                        <span className="font-extrabold text-emerald-900 text-xs">
+                          {detailPenjadwalanModal.status_mengandung || '-'}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Agama:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.agama || '-'}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Tempat, Tgl Lahir:</span>{' '}
-                    <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.tempat_tanggal_lahir || '-', isMaskedPHI)}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Usia:</span>{' '}
-                    <span className="font-semibold text-gray-900">
-                      {detailPenjadwalanModal.usia !== undefined && detailPenjadwalanModal.usia !== '' ? `${detailPenjadwalanModal.usia} Tahun` : '-'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Pendidikan Terakhir:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.pendidikan_terakhir || '-'}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Pekerjaan:</span>{' '}
-                    <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.pekerjaan || '-', isMaskedPHI)}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Instansi / Lembaga:</span>{' '}
-                    <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.nama_instansi || '-', isMaskedPHI)}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Semester / Kelas:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.semester_kelas || '-'}</span>
-                  </div>
-                </div>
-              </div>
 
-              <div>
-                <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
-                  <Info className="w-4 h-4 text-[#3E0F8D]" />
-                  <span>Status Sosial, Kehamilan & Keluarga</span>
-                </h4>
-                <div className="grid grid-cols-2 gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
-                  <div>
-                    <span className="font-medium text-gray-500">Status Perkawinan:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.status_perkawinan || '-'}</span>
-                  </div>
-                  {detailPenjadwalanModal.tipe_klien === 'Klien Ruth' && (
+                  {/* Informasi Sesi & Konselor */}
+                  <div className="p-3.5 bg-purple-50/60 rounded-xl border border-purple-200 grid grid-cols-2 gap-2 text-xs">
                     <div>
-                      <span className="font-medium text-gray-500">Status Mengandung:</span>{' '}
-                      <span className="font-semibold text-gray-900">{detailPenjadwalanModal.status_mengandung || '-'}</span>
+                      <span className="font-medium text-gray-500 block">P.J. Konselor:</span>
+                      <span className="font-bold text-[#3E0F8D]">{detailPenjadwalanModal.pj_konselor || 'Belum Ditentukan'}</span>
+                    </div>
+                    <div>
+                      <span className="font-medium text-gray-500 block">Jadwal Sesi:</span>
+                      <span className="font-semibold text-gray-900">{formatDate(detailPenjadwalanModal.tanggal_jadwal)} ({detailPenjadwalanModal.jam_sesi || '-'})</span>
+                    </div>
+                    <div>
+                      <span className="font-medium text-gray-500 block">Tempat / Mode:</span>
+                      <span className="font-semibold text-gray-900">{detailPenjadwalanModal.online_offline || 'Offline'} {detailPenjadwalanModal.tempat_konseling ? `• ${detailPenjadwalanModal.tempat_konseling}` : ''}</span>
+                    </div>
+                    <div>
+                      <span className="font-medium text-gray-500 block">Status Sesi:</span>
+                      <span className="font-bold text-gray-900">{detailPenjadwalanModal.status_sesi || 'Menunggu Sesi'}</span>
+                    </div>
+                  </div>
+
+                  {detailPenjadwalanModal.riwayat_obat && (
+                    <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200 text-xs">
+                      <span className="font-bold text-amber-900 block mb-0.5">💊 Riwayat Obat / Resep Sebelumnya:</span>
+                      <p className="font-semibold text-amber-950 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.riwayat_obat, isMaskedPHI)}</p>
                     </div>
                   )}
-                  <div>
-                    <span className="font-medium text-gray-500">Status Orang Tua:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.status_orang_tua || '-'}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Anak Keberapa:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.anak_keberapa || '-'}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Tinggal Dengan:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.tinggal_dengan_siapa || '-'}</span>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500">Permintaan Atas Siapa:</span>{' '}
-                    <span className="font-semibold text-gray-900">{detailPenjadwalanModal.permintaan_atas_siapa || '-'}</span>
-                  </div>
-                </div>
-              </div>
 
-              <div>
-                <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
-                  <FileText className="w-4 h-4 text-[#3E0F8D]" />
-                  <span>Data Masalah & Riwayat Konseling</span>
-                </h4>
-                <div className="space-y-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
-                  <div>
-                    <span className="font-medium text-gray-500 block mb-0.5">Keluhan / Masalah Utama:</span>
-                    <p className="font-semibold text-gray-900 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.masalah_utama || '-', isMaskedPHI)}</p>
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-500 block mb-0.5">Tanda / Gejala Masalah:</span>
-                    <p className="font-semibold text-gray-900 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.tanda_masalah || '-', isMaskedPHI)}</p>
-                  </div>
-                  <div className="pt-1 border-t border-gray-200">
-                    <div>
-                      <span className="font-medium text-gray-500">Terakhir ke Psikolog/Psikiater:</span>{' '}
-                      <span className="font-semibold text-gray-900">{detailPenjadwalanModal.terakhir_ke_psikolog_psikiater || '-'}</span>
-                    </div>
-                  </div>
-                  {detailPenjadwalanModal.history_psikolog_psikiater_lama && (
-                    <div className="pt-1 border-t border-gray-200">
-                      <span className="font-medium text-gray-500 block mb-0.5">Riwayat Penanganan Lama:</span>
-                      <p className="font-semibold text-gray-900 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.history_psikolog_psikiater_lama, isMaskedPHI)}</p>
+                  {detailPenjadwalanModal.catatan_jadwal && (
+                    <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 text-xs">
+                      <span className="font-medium text-gray-500 block mb-0.5">Catatan Sesi / Topik Bahasan:</span>
+                      <p className="font-semibold text-gray-800 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.catatan_jadwal, isMaskedPHI)}</p>
                     </div>
                   )}
                 </div>
-              </div>
+              ) : (
+                /* ======================================================================= */
+                /* MODAL DETAIL KLIEN EXTERNAL (LENGKAP)                                   */
+                /* ======================================================================= */
+                <>
+                  {/* Identitas Kontak */}
+                  <div>
+                    <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
+                      <User className="w-4 h-4 text-[#3E0F8D]" />
+                      <span>Kontak & Registrasi</span>
+                    </h4>
+                    <div className="grid grid-cols-2 gap-2 bg-purple-50/50 p-3 rounded-xl border border-purple-100">
+                      <div>
+                        <span className="font-medium text-gray-500">Nama Panggilan:</span>{' '}
+                        <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.nama_panggilan || '-', isMaskedPHI)}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Nomor WhatsApp:</span>{' '}
+                        <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.no_wa || '-', isMaskedPHI)}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Email:</span>{' '}
+                        <span className="font-semibold text-gray-900">{maskEmail(detailPenjadwalanModal.email, isMaskedPHI)}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Tanggal Registrasi:</span>{' '}
+                        <span className="font-semibold text-gray-900">{formatDate(detailPenjadwalanModal.tgl_masuk)}</span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="font-medium text-gray-500">Alamat Tempat Tinggal:</span>{' '}
+                        <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.alamat, isMaskedPHI)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Data Demografi & Etnisitas */}
+                  <div>
+                    <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
+                      <Users className="w-4 h-4 text-[#3E0F8D]" />
+                      <span>Data Demografi & Etnisitas (Suku Bangsa, Agama, dll.)</span>
+                    </h4>
+                    <div className="grid grid-cols-2 gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
+                      <div>
+                        <span className="font-medium text-gray-500">Suku Bangsa:</span>{' '}
+                        <span className="font-bold text-[#3E0F8D]">{detailPenjadwalanModal.suku_bangsa || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Agama:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.agama || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Tempat, Tgl Lahir:</span>{' '}
+                        <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.tempat_tanggal_lahir || '-', isMaskedPHI)}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Usia:</span>{' '}
+                        <span className="font-semibold text-gray-900">
+                          {detailPenjadwalanModal.usia !== undefined && detailPenjadwalanModal.usia !== '' ? `${detailPenjadwalanModal.usia} Tahun` : '-'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Pendidikan Terakhir:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.pendidikan_terakhir || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Pekerjaan:</span>{' '}
+                        <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.pekerjaan || '-', isMaskedPHI)}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Instansi / Lembaga:</span>{' '}
+                        <span className="font-semibold text-gray-900">{maskPHI(detailPenjadwalanModal.nama_instansi || '-', isMaskedPHI)}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Semester / Kelas:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.semester_kelas || '-'}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
+                      <Info className="w-4 h-4 text-[#3E0F8D]" />
+                      <span>Status Sosial & Keluarga</span>
+                    </h4>
+                    <div className="grid grid-cols-2 gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
+                      <div>
+                        <span className="font-medium text-gray-500">Status Perkawinan:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.status_perkawinan || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Status Orang Tua:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.status_orang_tua || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Anak Keberapa:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.anak_keberapa || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500">Tinggal Dengan:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.tinggal_dengan_siapa || '-'}</span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="font-medium text-gray-500">Permintaan Atas Siapa:</span>{' '}
+                        <span className="font-semibold text-gray-900">{detailPenjadwalanModal.permintaan_atas_siapa || '-'}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wider mb-2 flex items-center space-x-1.5">
+                      <FileText className="w-4 h-4 text-[#3E0F8D]" />
+                      <span>Data Masalah & Riwayat Konseling</span>
+                    </h4>
+                    <div className="space-y-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
+                      <div>
+                        <span className="font-medium text-gray-500 block mb-0.5">Keluhan / Masalah Utama:</span>
+                        <p className="font-semibold text-gray-900 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.masalah_utama || '-', isMaskedPHI)}</p>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-500 block mb-0.5">Tanda / Gejala Masalah:</span>
+                        <p className="font-semibold text-gray-900 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.tanda_masalah || '-', isMaskedPHI)}</p>
+                      </div>
+                      <div className="pt-1 border-t border-gray-200">
+                        <div>
+                          <span className="font-medium text-gray-500">Terakhir ke Psikolog/Psikiater:</span>{' '}
+                          <span className="font-semibold text-gray-900">{detailPenjadwalanModal.terakhir_ke_psikolog_psikiater || '-'}</span>
+                        </div>
+                      </div>
+                      {detailPenjadwalanModal.history_psikolog_psikiater_lama && (
+                        <div className="pt-1 border-t border-gray-200">
+                          <span className="font-medium text-gray-500 block mb-0.5">Riwayat Penanganan Lama:</span>
+                          <p className="font-semibold text-gray-900 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.history_psikolog_psikiater_lama, isMaskedPHI)}</p>
+                        </div>
+                      )}
+                      {detailPenjadwalanModal.riwayat_obat && (
+                        <div className="pt-1 border-t border-amber-200 bg-amber-50/70 p-2.5 rounded-lg mt-1">
+                          <span className="font-bold text-amber-900 block mb-0.5">💊 Riwayat Obat / Resep Sebelumnya:</span>
+                          <p className="font-semibold text-amber-950 whitespace-pre-wrap">{maskPHI(detailPenjadwalanModal.riwayat_obat, isMaskedPHI)}</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Integritas Data & Audit Trail */}
               <div className="bg-purple-50 p-3 rounded-xl border border-purple-200 space-y-1">

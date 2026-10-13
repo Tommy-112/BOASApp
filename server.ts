@@ -414,6 +414,43 @@ async function startServer() {
     });
   };
 
+  const sanitizeRuthClientRecord = <T extends Record<string, any>>(record: T): T => {
+    const isRuth =
+      record.client_category === 'client_ruth' ||
+      record.tipe_klien === 'Klien Ruth' ||
+      record.tipe_klien === 'client_ruth';
+
+    if (!isRuth) return record;
+
+    return {
+      ...record,
+      kelamin: 'P',
+      nama_lengkap: record.nama_lengkap || record.nama || '',
+      nama: record.nama || record.nama_lengkap || '',
+      nama_panggilan: record.nama_panggilan || '',
+      usia: record.usia !== undefined && record.usia !== null && record.usia !== '' ? Number(record.usia) : null,
+      agama: record.agama || '',
+      status_mengandung: record.status_mengandung || null,
+
+      // Non-essential data is strictly set to null in the database without altering schema
+      no_wa: null,
+      email: null,
+      alamat: null,
+      tempat_tanggal_lahir: null,
+      suku_bangsa: null,
+      pendidikan_terakhir: null,
+      pekerjaan: null,
+      nama_instansi: null,
+      semester_kelas: null,
+      status_perkawinan: null,
+      status_orang_tua: null,
+      anak_keberapa: null,
+      tinggal_dengan_siapa: null,
+      permintaan_atas_siapa: null,
+      file_bukti_pembayaran: null,
+    };
+  };
+
   // 1. Penjadwalan Klien
   app.get(['/api/boas/penjadwalan-klien', '/api/boas/klien'], (req, res) => {
     syncAllPenjadwalanStatusSesi();
@@ -445,7 +482,7 @@ async function startServer() {
     const id = `kln-${Date.now()}`;
     const now = new Date().toISOString();
     const autoStatusSesi = computeAutoStatusSesi({ ...newKlien, id });
-    const itemWithoutHash = {
+    const itemWithoutHash = sanitizeRuthClientRecord({
       ...newKlien,
       id,
       status_sesi: autoStatusSesi,
@@ -453,7 +490,7 @@ async function startServer() {
       edited_at: now,
       created_at: now,
       updated_at: now,
-    };
+    });
     const item = {
       ...itemWithoutHash,
       data_hash: computeRecordHash(itemWithoutHash),
@@ -514,13 +551,13 @@ async function startServer() {
       id,
     };
     const autoStatusSesi = computeAutoStatusSesi(mergedCandidate);
-    const updatedWithoutHash = {
+    const updatedWithoutHash = sanitizeRuthClientRecord({
       ...mergedCandidate,
       status_sesi: autoStatusSesi,
       edited_by: actor.id || actor.name || currentUser.id,
       edited_at: now,
       updated_at: now,
-    };
+    });
     const updated = {
       ...updatedWithoutHash,
       data_hash: computeRecordHash(updatedWithoutHash),
@@ -1052,7 +1089,7 @@ async function startServer() {
     const { item: _i, actor: _a, ...newFormulir } = raw;
     const id = `dft-${Date.now()}`;
     const now = new Date().toISOString();
-    const itemWithoutHash = {
+    const itemWithoutHash = sanitizeRuthClientRecord({
       ...newFormulir,
       id,
       input_timestamp: newFormulir.input_timestamp || newFormulir.timestamp || now,
@@ -1060,7 +1097,7 @@ async function startServer() {
       edited_at: now,
       created_at: now,
       updated_at: now,
-    };
+    });
     const item = {
       ...itemWithoutHash,
       data_hash: computeRecordHash(itemWithoutHash),
@@ -1087,14 +1124,14 @@ async function startServer() {
     const actor = req.body.actor || currentUser;
     const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
 
-    const updatedWithoutHash = {
+    const updatedWithoutHash = sanitizeRuthClientRecord({
       ...db.formulirKlien[idx],
       ...payload,
       id,
       edited_by: actor.id || actor.name || currentUser.id,
       edited_at: now,
       updated_at: now,
-    };
+    });
     const updated = {
       ...updatedWithoutHash,
       data_hash: computeRecordHash(updatedWithoutHash),

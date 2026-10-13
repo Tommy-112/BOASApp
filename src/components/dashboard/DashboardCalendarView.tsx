@@ -151,14 +151,14 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
 
   const isCounselor =
     currentUser?.role === 'boas_counselor' ||
-    currentUser?.role === 'counselor' ||
-    currentUser?.account_type === 'counselor' ||
+    (currentUser?.role === 'counselor' && currentUser?.account_type !== 'admin') ||
+    (currentUser?.account_type === 'counselor' && currentUser?.role !== 'admin') ||
     currentUser?.username?.toLowerCase() === 'kakeriska';
 
   const isAdmin =
-    !isCounselor &&
-    (currentUser?.role === 'admin' ||
-      (currentUser?.role === 'counselor_boas' && currentUser?.account_type === 'admin'));
+    currentUser?.role === 'admin' ||
+    currentUser?.account_type === 'admin' ||
+    (currentUser?.role === 'counselor_boas' && currentUser?.account_type === 'admin');
 
   const isBoasCounselor = isCounselor || !isAdmin;
 
@@ -488,8 +488,15 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
     }
   };
 
-  // Google Calendar Connection & Sync Handlers
+  // Google Calendar Connection & Sync Handlers (Admin Only)
   const handleConnectGoogle = async () => {
+    if (!isAdmin) {
+      setGoogleSyncFeedback({
+        type: 'error',
+        message: 'Akses Dibatasi: Hanya Administrator yang berwenang menghubungkan dan mengelola sinkronisasi Google Calendar.',
+      });
+      return;
+    }
     setIsConnectingGoogle(true);
     setGoogleSyncFeedback(null);
     try {
@@ -512,6 +519,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
   };
 
   const handleDisconnectGoogle = async () => {
+    if (!isAdmin) return;
     await signOutGoogleCalendar();
     setGoogleUser(null);
     setGoogleSyncFeedback({
@@ -521,6 +529,13 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
   };
 
   const handleSyncSingleBoas = async (schedule: PenjadwalanKlien) => {
+    if (!isAdmin) {
+      setGoogleSyncFeedback({
+        type: 'error',
+        message: 'Akses Dibatasi: Hanya Administrator yang dapat menyinkronkan jadwal ke Google Calendar.',
+      });
+      return;
+    }
     if (!googleUser) {
       setIsGoogleModalOpen(true);
       return;
@@ -549,6 +564,13 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
   };
 
   const handleSyncSingleRuth = async (shift: JadwalPengasuh) => {
+    if (!isAdmin) {
+      setGoogleSyncFeedback({
+        type: 'error',
+        message: 'Akses Dibatasi: Hanya Administrator yang dapat menyinkronkan shift ke Google Calendar.',
+      });
+      return;
+    }
     if (!googleUser) {
       setIsGoogleModalOpen(true);
       return;
@@ -577,6 +599,13 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
   };
 
   const handleBulkSyncMonth = async () => {
+    if (!isAdmin) {
+      setGoogleSyncFeedback({
+        type: 'error',
+        message: 'Akses Dibatasi: Hanya Administrator yang dapat menyinkronkan kalender.',
+      });
+      return;
+    }
     if (!googleUser) {
       setIsGoogleModalOpen(true);
       return;
@@ -794,30 +823,32 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                 </button>
               </div>
 
-              {/* Google Calendar Sync Button */}
-              <button
-                type="button"
-                onClick={() => setIsGoogleModalOpen(true)}
-                className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-all flex items-center space-x-1.5 cursor-pointer ${
-                  googleUser
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100 shadow-2xs'
-                    : 'bg-white border-purple-200 text-[#3E0F8D] hover:bg-purple-50'
-                }`}
-                title={googleUser ? `Terhubung ke Google Calendar (${googleUser.email})` : 'Hubungkan ke Google Calendar'}
-              >
-                <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
-                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                </svg>
-                <span className="hidden sm:inline">
-                  {googleUser ? 'Google Calendar' : 'Sinkronkan Google Calendar'}
-                </span>
-                <span className="sm:hidden">
-                  {googleUser ? 'G-Cal ✓' : 'G-Cal'}
-                </span>
-              </button>
+              {/* Google Calendar Sync Button (Khusus Admin) */}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsGoogleModalOpen(true)}
+                  className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-all flex items-center space-x-1.5 cursor-pointer ${
+                    googleUser
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100 shadow-2xs'
+                      : 'bg-white border-purple-200 text-[#3E0F8D] hover:bg-purple-50'
+                  }`}
+                  title={googleUser ? `Terhubung ke Google Calendar (${googleUser.email})` : 'Hubungkan ke Google Calendar'}
+                >
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                  </svg>
+                  <span className="hidden sm:inline">
+                    {googleUser ? 'Google Calendar' : 'Sinkronkan Google Calendar'}
+                  </span>
+                  <span className="sm:hidden">
+                    {googleUser ? 'G-Cal ✓' : 'G-Cal'}
+                  </span>
+                </button>
+              )}
 
               {onNavigateToTab && (
                 <button
@@ -1306,30 +1337,32 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                 </button>
               </div>
 
-              {/* Google Calendar Sync Button */}
-              <button
-                type="button"
-                onClick={() => setIsGoogleModalOpen(true)}
-                className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-all flex items-center space-x-1.5 cursor-pointer ${
-                  googleUser
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100 shadow-2xs'
-                    : 'bg-white border-purple-200 text-[#3E0F8D] hover:bg-purple-50'
-                }`}
-                title={googleUser ? `Terhubung ke Google Calendar (${googleUser.email})` : 'Hubungkan ke Google Calendar'}
-              >
-                <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
-                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                </svg>
-                <span className="hidden sm:inline">
-                  {googleUser ? 'Google Calendar' : 'Sinkronkan Google Calendar'}
-                </span>
-                <span className="sm:hidden">
-                  {googleUser ? 'G-Cal ✓' : 'G-Cal'}
-                </span>
-              </button>
+              {/* Google Calendar Sync Button (Khusus Admin) */}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsGoogleModalOpen(true)}
+                  className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-all flex items-center space-x-1.5 cursor-pointer ${
+                    googleUser
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100 shadow-2xs'
+                      : 'bg-white border-purple-200 text-[#3E0F8D] hover:bg-purple-50'
+                  }`}
+                  title={googleUser ? `Terhubung ke Google Calendar (${googleUser.email})` : 'Hubungkan ke Google Calendar'}
+                >
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                  </svg>
+                  <span className="hidden sm:inline">
+                    {googleUser ? 'Google Calendar' : 'Sinkronkan Google Calendar'}
+                  </span>
+                  <span className="sm:hidden">
+                    {googleUser ? 'G-Cal ✓' : 'G-Cal'}
+                  </span>
+                </button>
+              )}
 
               {onNavigateToTab && (
                 <button
@@ -2512,20 +2545,22 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
 
             <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleSyncSingleBoas(selectedBoasSchedule)}
-                  disabled={googleSyncLoadingId === selectedBoasSchedule.id}
-                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
-                  title="Sinkronkan sesi konseling ini ke Google Calendar"
-                >
-                  <CalendarIcon className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>
-                    {googleSyncLoadingId === selectedBoasSchedule.id
-                      ? 'Menyinkronkan...'
-                      : 'Sinkron ke Google Calendar'}
-                  </span>
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => handleSyncSingleBoas(selectedBoasSchedule)}
+                    disabled={googleSyncLoadingId === selectedBoasSchedule.id}
+                    className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                    title="Sinkronkan sesi konseling ini ke Google Calendar"
+                  >
+                    <CalendarIcon className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>
+                      {googleSyncLoadingId === selectedBoasSchedule.id
+                        ? 'Menyinkronkan...'
+                        : 'Sinkron ke Google Calendar'}
+                    </span>
+                  </button>
+                )}
                 {onNavigateToTab && (
                   <button
                     onClick={() => {
@@ -2627,20 +2662,22 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
             )}
 
             <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => handleSyncSingleRuth(selectedRuthItem)}
-                disabled={googleSyncLoadingId === selectedRuthItem.id}
-                className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
-                title="Sinkronkan shift pengasuh ini ke Google Calendar"
-              >
-                <CalendarIcon className="w-3.5 h-3.5 text-emerald-700" />
-                <span>
-                  {googleSyncLoadingId === selectedRuthItem.id
-                    ? 'Menyinkronkan...'
-                    : 'Sinkron ke Google Calendar'}
-                </span>
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => handleSyncSingleRuth(selectedRuthItem)}
+                  disabled={googleSyncLoadingId === selectedRuthItem.id}
+                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                  title="Sinkronkan shift pengasuh ini ke Google Calendar"
+                >
+                  <CalendarIcon className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>
+                    {googleSyncLoadingId === selectedRuthItem.id
+                      ? 'Menyinkronkan...'
+                      : 'Sinkron ke Google Calendar'}
+                  </span>
+                </button>
+              )}
               <button
                 onClick={() => setSelectedRuthItem(null)}
                 className="px-4 py-2 bg-[#3E0F8D] text-white rounded-xl text-xs font-bold hover:bg-[#5C16C5] cursor-pointer"
@@ -2884,10 +2921,19 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                   </div>
                 </div>
 
-                <div className="p-3 bg-gray-50 rounded-xl text-[11px] text-gray-500 space-y-1">
-                  <p className="font-semibold text-gray-700">💡 Tip Penggunaan:</p>
-                  <p>• Anda juga dapat menyinkronkan satu sesi tertentu dengan mengklik sesi tersebut dan menekan tombol "Sinkron ke Google Calendar".</p>
-                  <p>• Jam sesi, nama klien/konselor, tempat, serta kode triase akan dicatat rapi pada deskripsi acara kalender.</p>
+                <div className="p-3 bg-purple-50/70 border border-purple-200 rounded-xl text-[11px] text-gray-600 space-y-1.5">
+                  <p className="font-bold text-purple-900 flex items-center space-x-1">
+                    <span>🛡️ Akses Eksklusif Administrator & Future-Proofing:</span>
+                  </p>
+                  <p className="leading-relaxed">
+                    • Hanya <strong>Admin</strong> yang memiliki akses untuk menyinkronkan ke Google Calendar yayasan.
+                  </p>
+                  <p className="leading-relaxed">
+                    • <strong>Undang Konselor Manual:</strong> Dari Google Calendar, Admin dapat menambahkan email konselor yang bertugas pada sesi terkait sebagai tamu (guest). Hal ini memastikan apabila seorang konselor berhenti, Admin dapat langsung mencabut aksesnya tanpa risiko informasi tetap terkirim otomatis.
+                  </p>
+                  <p className="text-gray-500 pt-0.5">
+                    • Jam sesi, nama klien/konselor, tempat, dan catatan akan otomatis tercatat rapi di Google Calendar.
+                  </p>
                 </div>
               </div>
             )}

@@ -257,7 +257,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
         nama_instansi: null,
         semester_kelas: null,
         permintaan_atas_siapa: null,
-        masalah_utama: 'Klien Shelter RUTH',
+        masalah_utama: 'Klien RUTH',
         terakhir_ke_psikolog_psikiater: null,
         history_psikolog_psikiater_lama: null,
         riwayat_obat: null,
@@ -603,7 +603,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                       <span>Masuk: {d.timestamp}</span>
                     </span>
                     <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-md font-bold text-[11px] border border-amber-200">
-                      Shelter RUTH • Perempuan (P)
+                      RUTH • Perempuan (P)
                     </span>
                     <span className="text-emerald-800 font-bold bg-emerald-50 px-2 py-0.5 rounded-md text-[11px] border border-emerald-200">
                       Hamil saat masuk: {d.status_mengandung || '-'}
@@ -646,11 +646,8 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                           </div>
                           <div>
                             <h4 className="font-extrabold text-sm text-amber-950">
-                              Data Konfidensial Klien Shelter RUTH
+                              Data Konfidensial Klien  RUTH
                             </h4>
-                            <p className="text-[11px] text-amber-700 font-medium">
-                              Pengumpulan data dibatasi sesuai privasi klien shelter. Seluruh data non-esensial disimpan kosong di database.
-                            </p>
                           </div>
                         </div>
                         <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
@@ -796,10 +793,16 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                         <span className="text-gray-500 block">Riwayat Psikolog/Psikiater Lama:</span>
                         <span className="font-semibold">{maskPHI(d.history_psikolog_psikiater_lama || '-', isMaskedPHI)}</span>
                       </div>
+                      {d.riwayat_obat && (
+                        <div className="pt-2 border-t border-amber-200 bg-amber-50/70 p-2 rounded-lg">
+                          <span className="text-amber-900 block font-bold text-[11px]">💊 Riwayat Obat Sebelumnya:</span>
+                          <span className="font-semibold text-amber-950">{maskPHI(d.riwayat_obat, isMaskedPHI)}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
-              )}
+              ))}
             </div>
           );
         })}
@@ -894,11 +897,8 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                     </div>
                     <div>
                       <h4 className="font-extrabold text-sm text-amber-950">
-                        Formulir Konfidensial Klien Shelter RUTH
+                        Formulir Konfidensial Klien RUTH
                       </h4>
-                      <p className="text-[11px] text-amber-800 leading-relaxed mt-0.5">
-                        Data klien shelter sangat rahasia. Formulir ini hanya mengumpulkan 5 data esensial: <strong>Nama Lengkap, Nama Panggilan, Usia, Agama, dan Saat Masuk RUTH Mengandung Berapa Bulan</strong>. Jenis kelamin otomatis perempuan (P) dan seluruh field lainnya dikosongkan (null) di database tanpa mengubah arsitektur tabel.
-                      </p>
                     </div>
                   </div>
 
@@ -916,7 +916,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                       }}
                       className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-bold text-amber-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
                     >
-                      <option value="client_ruth">Klien RUTH (Shelter Binaan)</option>
+                      <option value="client_ruth">Klien Internal (RUTH)</option>
                       <option value="client_external">Klien External (BOAS)</option>
                     </select>
                   </div>
@@ -929,7 +929,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                         required
                         value={formData.nama_lengkap}
                         onChange={(e) => setFormData({ ...formData, nama_lengkap: e.target.value })}
-                        placeholder="Nama lengkap klien shelter..."
+                        placeholder="Nama lengkap klien..."
                         className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-semibold text-gray-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
                       />
                     </div>
@@ -1019,7 +1019,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                       <option value="Pasca Melahirkan" />
                     </datalist>
                     <p className="text-[10px] text-gray-500 mt-1">
-                      Ketik usia kandungan saat masuk shelter (misal: "4 Bulan") atau pilih dari daftar.
+                      Ketik usia kandungan saat masuk (misal: "4 Bulan").
                     </p>
                   </div>
                 </div>
