@@ -1,0 +1,6 @@
+{
+  "name": "BOAS & RUTH Counseling System",
+  "description": "Aplikasi untuk jadwal konseling dan jadwal pengasuhan pada Yayasan BOAS Peduli Generasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

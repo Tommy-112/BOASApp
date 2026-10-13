@@ -1,0 +1,1603 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { Navbar } from './components/Navbar';
+import { PenjadwalanKlienView } from './components/boas/PenjadwalanKlienView';
+import { DaftarKonselorView } from './components/boas/DaftarKonselorView';
+import { CalonKonselorView } from './components/boas/CalonKonselorView';
+import { LaporanSesiKonselingView } from './components/boas/LaporanSesiKonselingView';
+import { FormulirKlienView } from './components/boas/FormulirKlienView';
+import { DashboardCalendarView } from './components/dashboard/DashboardCalendarView';
+import { DataPengasuhView } from './components/ruth/DataPengasuhView';
+import { DataBayiView } from './components/ruth/DataBayiView';
+import { JadwalPengasuhView } from './components/ruth/JadwalPengasuhView';
+import { ArchiveView } from './components/archive/ArchiveView';
+import { SecurityBackupView } from './components/security/SecurityBackupView';
+import { AuditLogsView } from './components/security/AuditLogsView';
+import { HamburgerMenuDrawer } from './components/HamburgerMenuDrawer';
+
+import { 
+  UserAccount, 
+  AppMode, 
+  ActiveTab,
+  PenjadwalanKlien, 
+  CalonKonselor, 
+  DaftarKonselor,
+  FolderKlien,
+  LaporanSesiKonseling, 
+  FormulirKlien, 
+  DataPengasuh, 
+  DataBayi, 
+  JadwalPengasuh, 
+  AuditLog, 
+  ArchivedItem,
+  PasswordResetRequest
+} from './types';
+
+import { 
+  ShieldCheck, 
+  Lock, 
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  X,
+  KeyRound,
+  Send
+} from 'lucide-react';
+
+export default function App() {
+  // Authentication & Session State
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  const [currentUser, setCurrentUser] = useState<UserAccount>({
+    id: 'usr-lael',
+    username: 'KakLael',
+    name: 'KakLael',
+    email: '',
+    role: 'admin',
+    mode: 'BOAS',
+    avatar: '',
+  });
+  const [availableUsers, setAvailableUsers] = useState<UserAccount[]>([]);
+  const [appMode, setAppMode] = useState<AppMode>('BOAS');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [isMaskedPHI, setIsMaskedPHI] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Application Data States
+  const [penjadwalanKlien, setPenjadwalanKlien] = useState<PenjadwalanKlien[]>([]);
+  const [calonKonselor, setCalonKonselor] = useState<CalonKonselor[]>([]);
+  const [daftarKonselor, setDaftarKonselor] = useState<DaftarKonselor[]>([]);
+  const [foldersKlien, setFoldersKlien] = useState<FolderKlien[]>([]);
+  const [laporanSesiKonseling, setLaporanSesiKonseling] = useState<LaporanSesiKonseling[]>([]);
+  const [formulirKlien, setFormulirKlien] = useState<FormulirKlien[]>([]);
+  const [dataPengasuh, setDataPengasuh] = useState<DataPengasuh[]>([]);
+  const [dataBayi, setDataBayi] = useState<DataBayi[]>([]);
+  const [jadwalPengasuh, setJadwalPengasuh] = useState<JadwalPengasuh[]>([]);
+  const [archivedBoas, setArchivedBoas] = useState<ArchivedItem[]>([]);
+  const [archivedRuth, setArchivedRuth] = useState<ArchivedItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [passwordResetRequests, setPasswordResetRequests] = useState<PasswordResetRequest[]>([]);
+
+  // Forgot Password Modal State
+  const [isForgotPasswordModalOpen, setIsForgotPasswordModalOpen] = useState(false);
+  const [forgotUsernameInput, setForgotUsernameInput] = useState('');
+  const [forgotEmailInput, setForgotEmailInput] = useState('');
+  const [forgotNotesInput, setForgotNotesInput] = useState('');
+  const [isSubmittingForgot, setIsSubmittingForgot] = useState(false);
+  const [forgotSuccessMessage, setForgotPasswordSuccessMessage] = useState<string | null>(null);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+    setToastMessage({ text, type });
+    setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  // Role boundary helper for restricted BOAS counselor
+  const isBoasCounselorUser = (user: UserAccount) =>
+    user.role === 'boas_counselor' ||
+    user.role === 'counselor' ||
+    user.account_type === 'counselor' ||
+    user.username.toLowerCase() === 'kakeriska';
+
+  // Enforce role boundary on currentUser change
+  useEffect(() => {
+    if (isBoasCounselorUser(currentUser)) {
+      setAppMode('BOAS');
+      const counselorAllowedTabs: ActiveTab[] = ['dashboard', 'laporan-sesi-konseling'];
+      if (!counselorAllowedTabs.includes(activeTab)) {
+        setActiveTab('laporan-sesi-konseling');
+      }
+    } else if (currentUser.role === 'counselor_boas') {
+      setAppMode('BOAS');
+      const boasValidTabs: ActiveTab[] = [
+        'penjadwalan-klien',
+        'daftar-konselor',
+        'calon-konselor',
+        'laporan-sesi-konseling',
+        'formulir-klien',
+        'arsip-boas',
+        'dashboard',
+        'security-backup',
+      ];
+      if (!boasValidTabs.includes(activeTab)) {
+        setActiveTab('penjadwalan-klien');
+      }
+    } else if (currentUser.role === 'counselor_ruth') {
+      setAppMode('RUTH');
+      const ruthValidTabs: ActiveTab[] = [
+        'data-pengasuh',
+        'data-bayi',
+        'jadwal-pengasuh',
+        'arsip-ruth',
+        'dashboard',
+        'security-backup',
+      ];
+      if (!ruthValidTabs.includes(activeTab)) {
+        setActiveTab('data-bayi');
+      }
+    }
+  }, [currentUser, activeTab]);
+
+  // Fetch all initial data from backend API
+  const loadData = useCallback(async () => {
+    try {
+      setIsLoading(true);
+
+      const safeFetchJson = async (url: string) => {
+        try {
+          const res = await fetch(url, {
+            headers: { 'x-user-role': currentUser.role },
+          });
+          if (!res.ok) {
+            return null;
+          }
+          const text = await res.text();
+          return JSON.parse(text);
+        } catch (e) {
+          return null;
+        }
+      };
+
+      const normalizeList = (res: any, key?: string) => {
+        let items: any[] = [];
+        if (Array.isArray(res)) items = res;
+        else if (res && key && Array.isArray(res[key])) items = res[key];
+        else if (res && Array.isArray(res.data)) items = res.data;
+        else if (res && Array.isArray(res.records)) items = res.records;
+        else if (res && Array.isArray(res.logs)) items = res.logs;
+        else if (res && Array.isArray(res.users)) items = res.users;
+
+        return items.map((x) => {
+          if (x && x.item && typeof x.item === 'object') {
+            return { ...x, ...x.item };
+          }
+          return x;
+        });
+      };
+
+      const [
+        usersRes,
+        penjadwalanRes,
+        calonRes,
+        daftarKonselorRes,
+        foldersRes,
+        laporanSesiRes,
+        formulirRes,
+        pengasuhRes,
+        bayiRes,
+        jadwalRes,
+        arsipBoasRes,
+        arsipRuthRes,
+        auditRes,
+        resetRequestsRes,
+      ] = await Promise.all([
+        safeFetchJson('/api/auth/users'),
+        safeFetchJson('/api/boas/penjadwalan-klien'),
+        safeFetchJson('/api/boas/calon-konselor'),
+        safeFetchJson('/api/boas/daftar-konselor'),
+        safeFetchJson('/api/boas/folders-klien'),
+        safeFetchJson('/api/boas/laporan-sesi-konseling'),
+        safeFetchJson('/api/boas/formulir-klien'),
+        safeFetchJson('/api/ruth/pengasuh'),
+        safeFetchJson('/api/ruth/bayi'),
+        safeFetchJson('/api/ruth/jadwal'),
+        safeFetchJson('/api/boas/arsip'),
+        safeFetchJson('/api/ruth/arsip'),
+        currentUser.role === 'admin' ? safeFetchJson('/api/security/audit-logs') : Promise.resolve(null),
+        safeFetchJson('/api/auth/password-reset-requests'),
+      ]);
+
+      if (usersRes) setAvailableUsers(normalizeList(usersRes, 'users'));
+      if (resetRequestsRes) setPasswordResetRequests(normalizeList(resetRequestsRes, 'requests'));
+      if (penjadwalanRes) setPenjadwalanKlien(normalizeList(penjadwalanRes, 'data'));
+      if (calonRes) setCalonKonselor(normalizeList(calonRes, 'data'));
+      if (daftarKonselorRes) setDaftarKonselor(normalizeList(daftarKonselorRes, 'data'));
+      if (foldersRes) setFoldersKlien(normalizeList(foldersRes, 'data'));
+      if (laporanSesiRes) setLaporanSesiKonseling(normalizeList(laporanSesiRes, 'data'));
+      if (formulirRes) setFormulirKlien(normalizeList(formulirRes, 'data'));
+      if (pengasuhRes) setDataPengasuh(normalizeList(pengasuhRes, 'data'));
+      if (bayiRes) setDataBayi(normalizeList(bayiRes, 'data'));
+      if (jadwalRes) setJadwalPengasuh(normalizeList(jadwalRes, 'data'));
+      if (arsipBoasRes) setArchivedBoas(normalizeList(arsipBoasRes, 'data'));
+      if (arsipRuthRes) setArchivedRuth(normalizeList(arsipRuthRes, 'data'));
+      if (auditRes) setAuditLogs(normalizeList(auditRes, 'logs'));
+    } catch (err: any) {
+      console.error('Failed to load initial data:', err);
+      showToast('Gagal memuat data dari server', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [currentUser.role]);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      loadData();
+    }
+  }, [loadData, isAuthenticated]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setIsLoggingIn(true);
+
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: loginUsername.trim(),
+          password: loginPassword,
+        }),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success && data.user) {
+        const loggedInUser: UserAccount = {
+          ...data.user,
+          avatar: '',
+        };
+        setCurrentUser(loggedInUser);
+        setAppMode(loggedInUser.mode);
+        if (isBoasCounselorUser(loggedInUser)) {
+          setActiveTab('laporan-sesi-konseling');
+        } else {
+          setActiveTab('dashboard');
+        }
+        setIsAuthenticated(true);
+        setLoginUsername('');
+        setLoginPassword('');
+      } else {
+        setLoginError(data.error || 'Username atau password salah.');
+      }
+    } catch {
+      setLoginError('Gagal menghubungi server. Silakan coba lagi.');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setIsAuthenticated(false);
+    setLoginUsername('');
+    setLoginPassword('');
+    setLoginError('');
+    setIsMobileMenuOpen(false);
+  };
+
+  const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotUsernameInput.trim()) return;
+    setIsSubmittingForgot(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: forgotUsernameInput,
+          email: forgotEmailInput,
+          catatan: forgotNotesInput,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal mengirim permintaan reset password.');
+      }
+      setForgotPasswordSuccessMessage(
+        data.message || 'Permintaan reset password telah berhasil dikirim ke Admin BOAS (Kak Grace, Kak Lael) dan Admin RUTH (Kak Conny, Kak Lael).'
+      );
+      // reload requests so notifications update
+      const reqRes = await fetch('/api/auth/password-reset-requests');
+      if (reqRes.ok) {
+        const reqData = await reqRes.json();
+        if (reqData.requests) setPasswordResetRequests(reqData.requests);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Terjadi kesalahan sistem.', 'error');
+    } finally {
+      setIsSubmittingForgot(false);
+    }
+  };
+
+  // Role switching
+  const handleSwitchUser = (userId: string) => {
+    const targetUser = availableUsers.find((u) => u.id === userId);
+    if (targetUser) {
+      setCurrentUser(targetUser);
+      setAppMode(targetUser.mode);
+      if (targetUser.mode === 'BOAS') {
+        setActiveTab('penjadwalan-klien');
+      } else {
+        setActiveTab('data-pengasuh');
+      }
+      showToast(`Beralih ke akun ${targetUser.name} (${targetUser.role.replace('_', ' ')})`);
+    }
+  };
+
+  // App mode switching with strict permission checks
+  const handleSwitchMode = (mode: AppMode) => {
+    if (isBoasCounselorUser(currentUser) && mode === 'RUTH') {
+      showToast('Akses Ditolak: Konselor BOAS tidak memiliki izin ke modul RUTH', 'error');
+      return;
+    }
+    if (currentUser.role === 'counselor_boas' && mode === 'RUTH') {
+      showToast('Akses Ditolak: Admin BOAS difokuskan pada modul BOAS', 'error');
+      return;
+    }
+    if (currentUser.role === 'counselor_ruth' && mode === 'BOAS') {
+      showToast('Akses Ditolak: Admin RUTH difokuskan pada modul RUTH', 'error');
+      return;
+    }
+    setAppMode(mode);
+    if (mode === 'BOAS') {
+      setActiveTab(isBoasCounselorUser(currentUser) ? 'laporan-sesi-konseling' : 'penjadwalan-klien');
+    } else {
+      setActiveTab('data-pengasuh');
+    }
+  };
+
+  // Tab selection with strict permission checks
+  const handleSelectTab = (tab: ActiveTab) => {
+    if (isBoasCounselorUser(currentUser)) {
+      const counselorAllowedTabs: ActiveTab[] = ['dashboard', 'laporan-sesi-konseling'];
+      if (!counselorAllowedTabs.includes(tab)) {
+        showToast('Akses Ditolak: Konselor BOAS hanya memiliki akses ke Dashboard Kalender & Laporan Sesi Konseling', 'error');
+        return;
+      }
+      setActiveTab(tab);
+      return;
+    }
+
+    const boasTabs: ActiveTab[] = [
+      'penjadwalan-klien',
+      'daftar-konselor',
+      'calon-konselor',
+      'laporan-sesi-konseling',
+      'formulir-klien',
+      'arsip-boas',
+    ];
+    const ruthTabs: ActiveTab[] = [
+      'data-pengasuh',
+      'data-bayi',
+      'jadwal-pengasuh',
+      'arsip-ruth',
+    ];
+    const adminOnlyTabs: ActiveTab[] = ['security-backup', 'audit-logs'];
+
+    const isSuperAdmin = currentUser.role === 'admin';
+    const isBoasAdmin = currentUser.role === 'counselor_boas' || isSuperAdmin;
+    const isRuthAdmin = currentUser.role === 'counselor_ruth' || isSuperAdmin;
+
+    if (currentUser.role === 'counselor_boas' && ruthTabs.includes(tab)) {
+      showToast('Akses Ditolak: Admin BOAS difokuskan pada modul BOAS & Keamanan Akun', 'error');
+      return;
+    }
+    if (currentUser.role === 'counselor_ruth' && boasTabs.includes(tab)) {
+      showToast('Akses Ditolak: Admin RUTH difokuskan pada modul RUTH & Keamanan Akun', 'error');
+      return;
+    }
+    if (adminOnlyTabs.includes(tab) && !(isSuperAdmin || isBoasAdmin || isRuthAdmin)) {
+      showToast('Akses Ditolak: Hanya Administrator yang dapat mengakses Sistem Keamanan', 'error');
+      return;
+    }
+    if (tab === 'audit-logs' && !isSuperAdmin) {
+      showToast('Akses Ditolak: Hanya Head Admin yang dapat melihat Audit Trail', 'error');
+      return;
+    }
+
+    setActiveTab(tab);
+  };
+
+  const canEdit = currentUser.role !== 'hipaa_auditor';
+
+  // --- BOAS API Operations ---
+  const handleAddPenjadwalanKlien = async (item: any) => {
+    try {
+      const res = await fetch('/api/boas/penjadwalan-klien', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setPenjadwalanKlien((prev) => [data.data, ...prev]);
+        showToast('Penjadwalan Klien berhasil disimpan ke Database BOAS');
+        loadData();
+      }
+    } catch (err: any) {
+      showToast('Gagal menyimpan penjadwalan klien', 'error');
+    }
+  };
+
+  const handleEditPenjadwalanKlien = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/boas/penjadwalan-klien/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setPenjadwalanKlien((prev) => prev.map((k) => (k.id === id ? data.data : k)));
+        showToast('Penjadwalan Klien berhasil diperbarui');
+        loadData();
+      }
+    } catch (err: any) {
+      showToast('Gagal memperbarui penjadwalan klien', 'error');
+    }
+  };
+
+  const handleDeletePenjadwalanKlien = async (id: string, reason?: string) => {
+    try {
+      const res = await fetch(`/api/boas/penjadwalan-klien/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setPenjadwalanKlien((prev) => prev.filter((k) => k.id !== id));
+        showToast('Penjadwalan Klien telah diarsipkan');
+        loadData();
+      }
+    } catch (err: any) {
+      showToast('Gagal mengarsipkan penjadwalan klien', 'error');
+    }
+  };
+
+  // Calon Konselor
+  const handleAddCalon = async (item: any) => {
+    try {
+      const res = await fetch('/api/boas/calon-konselor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setCalonKonselor((prev) => [data.data, ...prev]);
+        showToast('Data Calon Konselor disimpan ke Database BOAS');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal input calon konselor', 'error');
+    }
+  };
+
+  const handleEditCalon = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/boas/calon-konselor/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setCalonKonselor((prev) => prev.map((c) => (c.id === id ? data.data : c)));
+        if (updates.status_seleksi === 'Lolos Seleksi') {
+          showToast('Calon Konselor lolos seleksi & otomatis ditambahkan ke Daftar Konselor!');
+        } else {
+          showToast('Data Calon Konselor berhasil diperbarui');
+        }
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal update calon konselor', 'error');
+    }
+  };
+
+  const handleDeleteCalon = async (id: string, reason?: string) => {
+    try {
+      const res = await fetch(`/api/boas/calon-konselor/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setCalonKonselor((prev) => prev.filter((c) => c.id !== id));
+        showToast('Calon konselor diarsipkan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal mengarsipkan calon konselor', 'error');
+    }
+  };
+
+  // Daftar Konselor (Resmi)
+  const handleAddDaftarKonselor = async (item: any) => {
+    try {
+      const res = await fetch('/api/boas/daftar-konselor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDaftarKonselor((prev) => [data.data, ...prev]);
+        showToast('Konselor berhasil ditambahkan ke Daftar Konselor BOAS');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal menambahkan konselor', 'error');
+    }
+  };
+
+  const handleEditDaftarKonselor = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/boas/daftar-konselor/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDaftarKonselor((prev) => prev.map((k) => (k.id === id ? data.data : k)));
+        showToast('Data Konselor diperbarui');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal update konselor', 'error');
+    }
+  };
+
+  const handleDeleteDaftarKonselor = async (id: string, reason?: string) => {
+    try {
+      const res = await fetch(`/api/boas/daftar-konselor/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDaftarKonselor((prev) => prev.filter((k) => k.id !== id));
+        showToast('Konselor berhasil diarsipkan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal mengarsipkan konselor', 'error');
+    }
+  };
+
+  // Folder Klien
+  const handleAddFolder = async (folder: any) => {
+    try {
+      const res = await fetch('/api/boas/folders-klien', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item: folder, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFoldersKlien((prev) => [data.data, ...prev]);
+        showToast('Folder Klien berhasil dibuat');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal membuat folder klien', 'error');
+    }
+  };
+
+  const handleDeleteFolder = async (folderId: string) => {
+    try {
+      const res = await fetch(`/api/boas/folders-klien/${folderId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFoldersKlien((prev) => prev.filter((f) => f.id !== folderId));
+        showToast('Folder Klien dihapus');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal menghapus folder', 'error');
+    }
+  };
+
+  // Laporan Sesi Konseling
+  const handleAddLaporanSesi = async (item: any) => {
+    try {
+      const res = await fetch('/api/boas/laporan-sesi-konseling', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setLaporanSesiKonseling((prev) => [data.data, ...prev]);
+        showToast('Laporan Sesi Konseling berhasil disimpan ke folder klien');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal input sesi konseling', 'error');
+    }
+  };
+
+  const handleEditLaporanSesi = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/boas/laporan-sesi-konseling/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setLaporanSesiKonseling((prev) => prev.map((r) => (r.id === id ? data.data : r)));
+        showToast('Catatan Sesi Konseling berhasil diperbarui');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal update laporan sesi konseling', 'error');
+    }
+  };
+
+  const handleDeleteLaporanSesi = async (id: string, reason?: string) => {
+    try {
+      const res = await fetch(`/api/boas/laporan-sesi-konseling/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setLaporanSesiKonseling((prev) => prev.filter((r) => r.id !== id));
+        showToast('Sesi konseling telah diarsipkan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal mengarsipkan sesi', 'error');
+    }
+  };
+
+  // Formulir Klien (GForm Intake)
+  const handleAddFormulirKlien = async (item: any) => {
+    try {
+      const res = await fetch('/api/boas/formulir-klien', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFormulirKlien((prev) => [data.data, ...prev]);
+        showToast('Data Formulir Klien berhasil disimpan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal input formulir klien', 'error');
+    }
+  };
+
+  const handleEditFormulirKlien = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/boas/formulir-klien/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFormulirKlien((prev) => prev.map((d) => (d.id === id ? data.data : d)));
+        showToast('Data Formulir Klien diperbarui');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal update formulir klien', 'error');
+    }
+  };
+
+  const handleDeleteFormulirKlien = async (id: string, reason?: string) => {
+    try {
+      const res = await fetch(`/api/boas/formulir-klien/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFormulirKlien((prev) => prev.filter((d) => d.id !== id));
+        showToast('Data formulir klien diarsipkan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal mengarsipkan formulir klien', 'error');
+    }
+  };
+
+  const handleSyncGForm = async (): Promise<{ success: boolean; pulledCount: number }> => {
+    try {
+      const res = await fetch('/api/boas/formulir-klien/sync-gform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`Sinkronisasi GForm berhasil: ${data.pulledCount} respon ditarik.`);
+        await loadData();
+        return { success: true, pulledCount: data.pulledCount || 0 };
+      }
+      return { success: false, pulledCount: 0 };
+    } catch (err) {
+      showToast('Sinkronisasi GForm gagal', 'error');
+      return { success: false, pulledCount: 0 };
+    }
+  };
+
+  // --- RUTH API Operations ---
+  const handleAddPengasuh = async (item: any) => {
+    try {
+      const res = await fetch('/api/ruth/pengasuh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDataPengasuh((prev) => [data.data, ...prev]);
+        showToast('Data Pengasuh berhasil disimpan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal input data pengasuh', 'error');
+    }
+  };
+
+  const handleEditPengasuh = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/ruth/pengasuh/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDataPengasuh((prev) => prev.map((p) => (p.id === id ? data.data : p)));
+        showToast('Data Pengasuh diperbarui');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal update data pengasuh', 'error');
+    }
+  };
+
+  const handleDeletePengasuh = async (id: string, reason?: string) => {
+    try {
+      const res = await fetch(`/api/ruth/pengasuh/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDataPengasuh((prev) => prev.filter((p) => p.id !== id));
+        showToast('Data Pengasuh diarsipkan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal mengarsipkan data pengasuh', 'error');
+    }
+  };
+
+  // Bayi
+  const handleAddBayi = async (item: any) => {
+    try {
+      const res = await fetch('/api/ruth/bayi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDataBayi((prev) => [data.data, ...prev]);
+        showToast('Data Bayi terekam di Database RUTH');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal input data bayi', 'error');
+    }
+  };
+
+  const handleEditBayi = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/ruth/bayi/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDataBayi((prev) => prev.map((b) => (b.id === id ? data.data : b)));
+        showToast('Data Bayi diperbarui');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal update data bayi', 'error');
+    }
+  };
+
+  const handleDeleteBayi = async (id: string, reason?: string, withoutTrace?: boolean) => {
+    try {
+      const res = await fetch(`/api/ruth/bayi/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason, withoutTrace }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setDataBayi((prev) => prev.filter((b) => b.id !== id));
+        showToast(withoutTrace ? 'Data Bayi dihapus permanen tanpa jejak' : 'Data Bayi diarsipkan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal memproses penghapusan data bayi', 'error');
+    }
+  };
+
+  // Jadwal Pengasuh
+  const handleAddJadwal = async (item: any) => {
+    try {
+      const res = await fetch('/api/ruth/jadwal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setJadwalPengasuh((prev) => [data.data, ...prev]);
+        showToast('Jadwal Shift & Alokasi Bayi berhasil disimpan di Database RUTH');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal input jadwal', 'error');
+    }
+  };
+
+  const handleEditJadwal = async (id: string, updates: any) => {
+    try {
+      const res = await fetch(`/api/ruth/jadwal/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setJadwalPengasuh((prev) => prev.map((j) => (j.id === id ? data.data : j)));
+        showToast('Perubahan Jadwal Pengasuh berhasil disimpan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal update jadwal', 'error');
+    }
+  };
+
+  const handleDeleteJadwal = async (id: string, reason?: string) => {
+    try {
+      const res = await fetch(`/api/ruth/jadwal/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser, reason }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setJadwalPengasuh((prev) => prev.filter((j) => j.id !== id));
+        showToast('Jadwal pengasuh diarsipkan');
+        loadData();
+      }
+    } catch (err) {
+      showToast('Gagal mengarsipkan jadwal', 'error');
+    }
+  };
+
+  // --- Archive Handlers (BOAS & RUTH) ---
+  const handleRestoreBoas = async (id: string) => {
+    try {
+      const res = await fetch(`/api/boas/arsip/${id}/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Data berhasil dipulihkan dari Arsip BOAS ke daftar aktif!');
+        await loadData();
+      } else {
+        throw new Error(data.message || 'Gagal memulihkan data');
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Gagal memulihkan item dari arsip', 'error');
+      throw err;
+    }
+  };
+
+  const handlePermanentDeleteBoas = async (id: string) => {
+    try {
+      const res = await fetch(`/api/boas/arsip/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Data arsip telah dihapus secara permanen.');
+        await loadData();
+      } else {
+        throw new Error(data.message || 'Gagal menghapus permanen');
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Gagal menghapus item secara permanen', 'error');
+      throw err;
+    }
+  };
+
+  const handleRestoreRuth = async (id: string) => {
+    try {
+      const res = await fetch(`/api/ruth/arsip/${id}/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Data berhasil dipulihkan dari Arsip RUTH ke daftar aktif!');
+        await loadData();
+      } else {
+        throw new Error(data.message || 'Gagal memulihkan data');
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Gagal memulihkan item dari arsip', 'error');
+      throw err;
+    }
+  };
+
+  const handlePermanentDeleteRuth = async (id: string) => {
+    try {
+      const res = await fetch(`/api/ruth/arsip/${id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor: currentUser }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('Data arsip telah dihapus secara permanen.');
+        await loadData();
+      } else {
+        throw new Error(data.message || 'Gagal menghapus permanen');
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Gagal menghapus item secara permanen', 'error');
+      throw err;
+    }
+  };
+
+  // --- Security API Operations (Admin Only) ---
+  const handleCreateBackup = async (passphrase: string) => {
+    const res = await fetch('/api/security/backup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passphrase, actor: currentUser }),
+    });
+    const data = await res.json();
+    if (data.success) {
+      showToast('Cadangan Database terenkripsi berhasil dibuat!');
+      loadData();
+      return data;
+    }
+    throw new Error(data.message);
+  };
+
+  const handleRestoreBackup = async (encryptedData: any, passphrase: string) => {
+    const res = await fetch('/api/security/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ encryptedData, passphrase, actor: currentUser }),
+    });
+    const data = await res.json();
+    if (data.success) {
+      showToast('Database berhasil dipulihkan dari cadangan terenkripsi!');
+      await loadData();
+      return data;
+    }
+    throw new Error(data.message);
+  };
+
+  const handleVerifyIntegrity = async () => {
+    const res = await fetch('/api/security/verify-integrity');
+    const data = await res.json();
+    if (data.success) {
+      showToast('Audit integritas selesai: 100% Valid');
+      return data;
+    }
+    throw new Error(data.message);
+  };
+
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[#F5F5F7] flex flex-col justify-between items-center p-6 font-sans relative overflow-hidden">
+        {/* Semi-transparent zoomed scrolling background layer */}
+        <div
+          className="absolute inset-0 login-scrolling-bg opacity-35 pointer-events-none"
+          aria-hidden="true"
+        />
+
+        {/* Top Middle: BOAS & RUTH Logos in a Rounded Rectangle Background */}
+        <div className="w-full flex justify-center pt-2 z-10">
+          <div className="bg-white/95 backdrop-blur-xs border border-gray-200 rounded-2xl px-6 py-3.5 shadow-md flex items-center justify-center gap-6">
+            <img
+              src="/assets/boas-logo.jpeg"
+              alt="Logo BOAS"
+              className="h-14 w-auto object-contain rounded-lg"
+            />
+            <div className="h-10 w-px bg-gray-200" />
+            <img
+              src="/assets/ruth-logo.jpeg"
+              alt="Logo RUTH"
+              className="h-14 w-auto object-contain rounded-lg"
+            />
+          </div>
+        </div>
+
+        {/* Center: Login Card */}
+        <div className="w-full flex justify-center my-auto py-6 z-10">
+          <form
+            onSubmit={handleLogin}
+            className="bg-white/95 backdrop-blur-xs border border-gray-300 rounded-xl p-6 w-full max-w-xs space-y-4 shadow-lg"
+          >
+            <h1 className="text-lg font-bold text-gray-900 text-center">Login</h1>
+
+            {loginError && (
+              <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2 text-center">
+                {loginError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Username
+              </label>
+              <input
+                id="login-username-input"
+                type="text"
+                required
+                autoFocus
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="login-password-input"
+                  type={showLoginPassword ? 'text' : 'password'}
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  className="w-full pl-3 pr-9 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                />
+                <button
+                  id="toggle-login-password-btn"
+                  type="button"
+                  onClick={() => setShowLoginPassword((prev) => !prev)}
+                  className="absolute inset-y-0 right-0 px-2.5 flex items-center text-gray-500 hover:text-gray-700 cursor-pointer"
+                  aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                  title={showLoginPassword ? 'Sembunyikan password' : 'Lihat password'}
+                >
+                  {showLoginPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              <div className="flex justify-end mt-1.5">
+                <button
+                  type="button"
+                  id="btn-forgot-password-link"
+                  onClick={() => {
+                    setForgotUsernameInput(loginUsername || '');
+                    setForgotPasswordSuccessMessage(null);
+                    setIsForgotPasswordModalOpen(true);
+                  }}
+                  className="text-xs text-[#3E0F8D] hover:underline font-medium cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              </div>
+            </div>
+
+            <button
+              id="login-submit-btn"
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full py-2 px-4 bg-[#3E0F8D] hover:bg-[#28095E] text-white text-sm font-semibold rounded cursor-pointer disabled:opacity-50"
+            >
+              {isLoggingIn ? 'Loading...' : 'Login'}
+            </button>
+
+            {/* Quick Test Accounts for instant verification */}
+            <div className="pt-2 border-t border-gray-100 space-y-1.5">
+              <span className="text-[10px] font-bold text-gray-500 block text-center uppercase tracking-wider">
+                Akun Uji Coba Cepat:
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername('KakEriska');
+                    setLoginPassword('Eriska123');
+                    setLoginError('');
+                  }}
+                  className="p-1.5 rounded-lg border border-purple-300 bg-purple-50 hover:bg-purple-100 text-left cursor-pointer transition-colors"
+                >
+                  <p className="text-[11px] font-bold text-[#3E0F8D] leading-tight">KakEriska</p>
+                  <p className="text-[9px] text-purple-700">Konselor BOAS</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername('KakGrace');
+                    setLoginPassword('Grace123');
+                    setLoginError('');
+                  }}
+                  className="p-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-left cursor-pointer transition-colors"
+                >
+                  <p className="text-[11px] font-bold text-gray-800 leading-tight">KakGrace</p>
+                  <p className="text-[9px] text-gray-500">Admin BOAS</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername('KakConny');
+                    setLoginPassword('Conny123');
+                    setLoginError('');
+                  }}
+                  className="p-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-left cursor-pointer transition-colors"
+                >
+                  <p className="text-[11px] font-bold text-gray-800 leading-tight">KakConny</p>
+                  <p className="text-[9px] text-gray-500">Admin RUTH</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername('KakLael');
+                    setLoginPassword('Lael123');
+                    setLoginError('');
+                  }}
+                  className="p-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-left cursor-pointer transition-colors"
+                >
+                  <p className="text-[11px] font-bold text-gray-800 leading-tight">KakLael</p>
+                  <p className="text-[9px] text-gray-500">Head Admin</p>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        {/* Forgot Password Modal */}
+        {isForgotPasswordModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-purple-200 animate-in zoom-in-95 duration-150">
+              <div className="flex items-start justify-between pb-3 border-b border-gray-100">
+                <div className="flex items-center space-x-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] flex items-center justify-center font-bold">
+                    <KeyRound className="w-5 h-5 text-[#3E0F8D]" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-base text-gray-900 leading-tight">
+                      Permintaan Reset Kata Sandi
+                    </h3>
+                    <p className="text-xs text-gray-500">
+                      Notifikasi akan dikirimkan langsung ke Administrator
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsForgotPasswordModalOpen(false);
+                    setForgotPasswordSuccessMessage(null);
+                  }}
+                  className="text-gray-400 hover:text-gray-600 p-1 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {forgotSuccessMessage ? (
+                <div className="py-6 space-y-4 text-center">
+                  <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="font-bold text-sm text-gray-900">Permintaan Berhasil Terkirim!</h4>
+                    <p className="text-xs text-gray-600 leading-relaxed max-w-sm mx-auto">
+                      {forgotSuccessMessage}
+                    </p>
+                  </div>
+                  <div className="p-3 bg-purple-50 rounded-xl border border-purple-100 text-[11px] text-purple-900 text-left space-y-1">
+                    <span className="font-bold block">Pemberitahuan telah masuk ke:</span>
+                    <ul className="list-disc list-inside space-y-0.5 text-gray-700">
+                      <li>Admin BOAS (Kak Grace, Kak Lael)</li>
+                      <li>Admin RUTH (Kak Conny, Kak Lael)</li>
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsForgotPasswordModalOpen(false);
+                      setForgotPasswordSuccessMessage(null);
+                    }}
+                    className="w-full py-2.5 bg-[#3E0F8D] hover:bg-[#28095E] text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+                  >
+                    Kembali ke Login
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleForgotPasswordSubmit} className="py-4 space-y-3.5 text-xs text-left">
+                  <p className="text-gray-600 leading-relaxed">
+                    Masukkan username atau alamat email Anda. Sistem akan memicu notifikasi prioritas kepada 
+                    <strong> Admin BOAS (Kak Grace, Kak Lael)</strong> dan <strong>Admin RUTH (Kak Conny, Kak Lael)</strong> untuk memproses reset password akun Anda.
+                  </p>
+
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">
+                      Username atau Email Terdaftar *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: KakGrace atau nama.anda@yayasan.org"
+                      value={forgotUsernameInput}
+                      onChange={(e) => setForgotUsernameInput(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">
+                      Catatan Tambahan (Opsional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      placeholder="Contoh: Lupa password shift malam, mohon hubungi nomor WA 0812xxxx"
+                      value={forgotNotesInput}
+                      onChange={(e) => setForgotNotesInput(e.target.value)}
+                      className="w-full p-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end space-x-2 pt-3 border-t border-gray-100">
+                    <button
+                      type="button"
+                      onClick={() => setIsForgotPasswordModalOpen(false)}
+                      className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmittingForgot || !forgotUsernameInput.trim()}
+                      className="flex items-center space-x-1.5 px-4 py-2 text-xs font-bold text-white bg-[#3E0F8D] hover:bg-[#28095E] rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{isSubmittingForgot ? 'Mengirim...' : 'Kirim Permintaan ke Admin'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Middle: Copyright */}
+        <footer className="w-full text-center pb-1 z-10">
+          <p className="text-xs font-semibold text-gray-700 bg-white/80 backdrop-blur-xs inline-block px-4 py-1.5 rounded-full border border-gray-200/80 shadow-2xs">
+            © {new Date().getFullYear()} BOAS & RUTH. All rights reserved.
+          </p>
+        </footer>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#EEEEEE] text-gray-900 flex flex-col font-sans">
+      
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed top-20 right-4 z-50 animate-in slide-in-from-right duration-200">
+          <div className={`flex items-center space-x-2 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold ${
+            toastMessage.type === 'success'
+              ? 'bg-emerald-800 text-white border-emerald-700'
+              : 'bg-rose-800 text-white border-rose-700'
+          }`}>
+            {toastMessage.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-[#E4DA72]" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-white" />
+            )}
+            <span>{toastMessage.text}</span>
+            <button onClick={() => setToastMessage(null)} className="ml-2 hover:opacity-80">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Navbar (clean header with hamburger menu button & clean active profile) */}
+      <Navbar
+        currentUser={currentUser}
+        availableUsers={availableUsers}
+        appMode={appMode}
+        onSwitchMode={handleSwitchMode}
+        onSwitchUser={handleSwitchUser}
+        onLogout={handleLogout}
+        isMaskedPHI={isMaskedPHI}
+        onToggleMaskPHI={() => setIsMaskedPHI(!isMaskedPHI)}
+        isMobileMenuOpen={isMobileMenuOpen}
+        onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+        penjadwalanKlien={penjadwalanKlien}
+        formulirKlien={formulirKlien}
+        jadwalPengasuh={jadwalPengasuh}
+        dataBayi={dataBayi}
+        passwordResetRequests={passwordResetRequests}
+        onSelectTab={handleSelectTab}
+        onReloadData={loadData}
+      />
+
+      {/* Hamburger Navigation Drawer (Full module selector with strict RBAC) */}
+      <HamburgerMenuDrawer
+        isOpen={isMobileMenuOpen}
+        onClose={() => setIsMobileMenuOpen(false)}
+        appMode={appMode}
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        onSwitchMode={handleSwitchMode}
+        onLogout={handleLogout}
+        currentUser={currentUser}
+      />
+
+      {/* Main Content Area */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {isLoading ? (
+          <div className="flex flex-col items-center justify-center py-20">
+            <div className="w-12 h-12 border-4 border-[#3E0F8D] border-t-[#E4DA72] rounded-full animate-spin mb-4" />
+            <p className="text-sm font-bold text-[#3E0F8D]">Memuat Database Sistem...</p>
+          </div>
+        ) : (
+          <div>
+            {/* Unified Dashboard & Visual Calendar */}
+            {activeTab === 'dashboard' && (
+              <DashboardCalendarView
+                appMode={appMode}
+                laporanSesiKonseling={laporanSesiKonseling}
+                jadwalPengasuh={jadwalPengasuh}
+                penjadwalanKlien={penjadwalanKlien}
+                formulirKlien={formulirKlien}
+                daftarKonselor={daftarKonselor}
+                dataPengasuh={dataPengasuh}
+                dataBayi={dataBayi}
+                currentUser={currentUser}
+                canEdit={canEdit}
+                isMaskedPHI={isMaskedPHI}
+                onAddPenjadwalanKlien={
+                  (!isBoasCounselorUser(currentUser) &&
+                    (currentUser.role === 'admin' ||
+                      (currentUser.role === 'counselor_boas' && currentUser.account_type === 'admin')))
+                    ? handleAddPenjadwalanKlien
+                    : undefined
+                }
+                onNavigateToTab={handleSelectTab}
+              />
+            )}
+
+            {/* BOAS Views */}
+            {activeTab === 'penjadwalan-klien' && (
+              <PenjadwalanKlienView
+                data={penjadwalanKlien}
+                formulirKlien={formulirKlien}
+                daftarKonselor={daftarKonselor}
+                onAdd={handleAddPenjadwalanKlien}
+                onEdit={handleEditPenjadwalanKlien}
+                onDelete={handleDeletePenjadwalanKlien}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+              />
+            )}
+
+            {activeTab === 'daftar-konselor' && (
+              <DaftarKonselorView
+                data={daftarKonselor}
+                onAdd={handleAddDaftarKonselor}
+                onEdit={handleEditDaftarKonselor}
+                onDelete={handleDeleteDaftarKonselor}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+              />
+            )}
+
+            {activeTab === 'calon-konselor' && (
+              <CalonKonselorView
+                data={calonKonselor}
+                onAdd={handleAddCalon}
+                onEdit={handleEditCalon}
+                onDelete={handleDeleteCalon}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+              />
+            )}
+
+            {activeTab === 'laporan-sesi-konseling' && (
+              <LaporanSesiKonselingView
+                data={laporanSesiKonseling}
+                folders={foldersKlien}
+                penjadwalanKlien={penjadwalanKlien}
+                daftarKonselor={daftarKonselor}
+                onAddFolder={handleAddFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onAdd={handleAddLaporanSesi}
+                onEdit={handleEditLaporanSesi}
+                onDelete={handleDeleteLaporanSesi}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+                currentUser={currentUser}
+              />
+            )}
+
+            {activeTab === 'formulir-klien' && (
+              <FormulirKlienView
+                data={formulirKlien}
+                onAdd={handleAddFormulirKlien}
+                onEdit={handleEditFormulirKlien}
+                onDelete={handleDeleteFormulirKlien}
+                onSyncGForm={handleSyncGForm}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+              />
+            )}
+
+            {/* Archive BOAS View */}
+            {activeTab === 'arsip-boas' && (
+              <ArchiveView
+                module="BOAS"
+                currentUser={currentUser}
+                archivedItems={archivedBoas}
+                onRestore={handleRestoreBoas}
+                onPermanentDelete={handlePermanentDeleteBoas}
+                isMaskedPHI={isMaskedPHI}
+              />
+            )}
+
+            {/* RUTH Views */}
+            {activeTab === 'data-pengasuh' && (
+              <DataPengasuhView
+                data={dataPengasuh}
+                jadwalList={jadwalPengasuh}
+                onAdd={handleAddPengasuh}
+                onEdit={handleEditPengasuh}
+                onDelete={handleDeletePengasuh}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+              />
+            )}
+
+            {activeTab === 'data-bayi' && (
+              <DataBayiView
+                data={dataBayi}
+                onAdd={handleAddBayi}
+                onEdit={handleEditBayi}
+                onDelete={handleDeleteBayi}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+                isAdmin={currentUser.role === 'admin' || currentUser.role === 'counselor_ruth'}
+              />
+            )}
+
+            {activeTab === 'jadwal-pengasuh' && (
+              <JadwalPengasuhView
+                data={jadwalPengasuh}
+                pengasuhList={dataPengasuh}
+                bayiList={dataBayi}
+                onAdd={handleAddJadwal}
+                onEdit={handleEditJadwal}
+                onDelete={handleDeleteJadwal}
+                isMaskedPHI={isMaskedPHI}
+                canEdit={canEdit}
+              />
+            )}
+
+            {/* Archive RUTH View */}
+            {activeTab === 'arsip-ruth' && (
+              <ArchiveView
+                module="RUTH"
+                currentUser={currentUser}
+                archivedItems={archivedRuth}
+                onRestore={handleRestoreRuth}
+                onPermanentDelete={handlePermanentDeleteRuth}
+                isMaskedPHI={isMaskedPHI}
+              />
+            )}
+
+            {/* Security & Audit Views - Admin BOAS (Kak Grace, Kak Lael) and Admin RUTH (Kak Conny, Kak Lael) */}
+            {activeTab === 'security-backup' && (
+              currentUser.role === 'admin' ||
+              currentUser.role === 'counselor_boas' ||
+              currentUser.role === 'counselor_ruth'
+            ) && (
+              <SecurityBackupView
+                userRole={currentUser.role}
+                currentUser={currentUser}
+                availableUsers={availableUsers}
+                passwordResetRequests={passwordResetRequests}
+                onRefreshUsers={loadData}
+                onRefreshPasswordResetRequests={loadData}
+                showToast={showToast}
+                onCreateBackup={handleCreateBackup}
+                onRestoreBackup={handleRestoreBackup}
+                onVerifyIntegrity={handleVerifyIntegrity}
+              />
+            )}
+
+            {activeTab === 'audit-logs' && currentUser.role === 'admin' && (
+              <AuditLogsView logs={auditLogs} currentUser={currentUser} showToast={showToast} />
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Clean Footer */}
+      <footer className="bg-white border-t border-gray-200 mt-auto py-5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row items-center justify-between text-xs text-gray-500 gap-2">
+            <p>
+              &copy; {new Date().getFullYear()} Sistem Informasi Terpadu Yayasan BOAS & RUTH.
+            </p>
+            <div className="flex items-center space-x-4">
+              <span className="flex items-center space-x-1">
+                <Lock className="w-3.5 h-3.5 text-[#3E0F8D]" />
+                <span>Enkripsi Database</span>
+              </span>
+              <span className="flex items-center space-x-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Integritas Terverifikasi</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+    </div>
+  );
+}

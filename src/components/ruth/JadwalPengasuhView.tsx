@@ -1,0 +1,1464 @@
+import React, { useState, useMemo } from 'react';
+import { 
+  CalendarClock, 
+  Search, 
+  Plus, 
+  Edit3, 
+  Archive, 
+  Clock, 
+  Calendar, 
+  User, 
+  Baby,
+  CheckCircle2, 
+  X, 
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  ShieldCheck,
+  Users,
+  Award,
+  AlertTriangle,
+  Moon,
+  Sun
+} from 'lucide-react';
+import { JadwalPengasuh, DataPengasuh, DataBayi } from '../../types';
+import { formatDate, maskPHI } from '../../utils/formatters';
+import {
+  computeBaby24HourCoverage,
+  calculateShiftDurationHours,
+  computePengasuhHoursSummary,
+  computeCaregiverWeeklyWorkDays,
+  CaregiverWeeklyWorkDaysResult,
+  Baby24HourCoverageResult
+} from '../../utils/shiftCoverage';
+import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
+import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
+
+interface JadwalPengasuhViewProps {
+  data: JadwalPengasuh[];
+  pengasuhList: DataPengasuh[];
+  bayiList?: DataBayi[];
+  onAdd: (item: Omit<JadwalPengasuh, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
+  onEdit: (id: string, item: Partial<JadwalPengasuh>) => Promise<void>;
+  onDelete: (id: string, reason?: string) => Promise<void>;
+  isMaskedPHI: boolean;
+  canEdit: boolean;
+}
+
+// Shift roster presets according to yayasan operational schedule
+export const RUTH_SHIFTS = [
+  { time: '00:00 - 09:00', label: '00:00 - 09:00' },
+  { time: '20:00 - 24:00', label: '20:00 - 24:00' },
+  { time: '00:00 - 08:00', label: '00:00 - 08:00' },
+  { time: '09:00 - 20:00', label: '09:00 - 20:00' },
+  { time: '09:00 - 14:00', label: '09:00 - 14:00' },
+  { time: '17:00 - 24:00', label: '17:00 - 24:00' },
+  { time: '08:00 - 17:00', label: '08:00 - 17:00' },
+  { time: '09:00 - 17:00', label: '09:00 - 17:00' },
+  { time: '09:00 - 15:00', label: '09:00 - 15:00' },
+  { time: '17:00 - 20:00', label: '17:00 - 20:00' },
+  { time: '08:00 - 09:00', label: '08:00 - 09:00' },
+];
+
+export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
+  data,
+  pengasuhList,
+  bayiList = [],
+  onAdd,
+  onEdit,
+  onDelete,
+  isMaskedPHI,
+  canEdit,
+}) => {
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterDate, setFilterDate] = useState<string>('');
+  const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<string>('date_asc');
+
+  // Weekly Monitoring Navigation
+  const [weekOffset, setWeekOffset] = useState<number>(0);
+  const [selectedDayIndex, setSelectedDayIndex] = useState<number>(() => {
+    const todayDay = new Date().getDay();
+    // Monday is index 0, Sunday is index 6
+    return todayDay === 0 ? 6 : todayDay - 1;
+  });
+
+  // Modal State
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<JadwalPengasuh | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [formData, setFormData] = useState({
+    nama_pengasuh: '',
+    shift_jam_manual: '00:00 - 09:00',
+    durasi_jam: 9,
+    status: 'Hadir' as JadwalPengasuh['status'],
+    tanggal: new Date().toISOString().split('T')[0],
+    bayi_1: '',
+    bayi_2: '',
+    bayi_3: '',
+    catatan: '',
+  });
+
+  // Calculate 7 dates of current selected week (Monday to Sunday)
+  const currentWeekDays = useMemo(() => {
+    const today = new Date();
+    const currentDay = today.getDay();
+    const diffToMonday = today.getDate() - currentDay + (currentDay === 0 ? -6 : 1);
+    const monday = new Date(today);
+    monday.setDate(diffToMonday + weekOffset * 7);
+
+    const dayNames = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + i);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const dayNum = String(d.getDate()).padStart(2, '0');
+      const dateStr = `${y}-${m}-${dayNum}`;
+      days.push({
+        dateObj: d,
+        dateStr,
+        dayName: dayNames[i],
+      });
+    }
+    return days;
+  }, [weekOffset]);
+
+  const weekStartStr = currentWeekDays[0]?.dateStr || '';
+  const weekEndStr = currentWeekDays[6]?.dateStr || '';
+
+  // Active babies (Status: Tinggal Di Yayasan)
+  const activeBabies = useMemo(() => {
+    return (bayiList || []).filter((b) => b.status === 'Tinggal Di Yayasan' || !b.status);
+  }, [bayiList]);
+
+  // Selected inspection day in the weekly audit
+  const currentInspectionDay = currentWeekDays[selectedDayIndex] || currentWeekDays[0];
+
+  // Daily coverage analysis for all 7 days of the week (24-hour full coverage check)
+  const dailyCoverage = useMemo(() => {
+    return currentWeekDays.map(({ dateObj, dateStr, dayName }) => {
+      const dayShifts = (data || []).filter((j) => j.tanggal === dateStr);
+      const babyCoverageById: Record<string, Baby24HourCoverageResult> = {};
+
+      activeBabies.forEach((b) => {
+        babyCoverageById[b.id] = computeBaby24HourCoverage(b.nama, dayShifts);
+      });
+
+      const unassignedBabies = activeBabies.filter(
+        (b) => !babyCoverageById[b.id]?.isFullyCovered24h
+      );
+      const assignedBabies = activeBabies.filter(
+        (b) => Boolean(babyCoverageById[b.id]?.isFullyCovered24h)
+      );
+
+      // Shortage calculation: 1 pengasuh handles up to 3 babies
+      const shortageCaregivers = Math.ceil(unassignedBabies.length / 3);
+
+      return {
+        dateObj,
+        dateStr,
+        dayName,
+        shifts: dayShifts,
+        shiftsCount: dayShifts.length,
+        assignedBabies,
+        unassignedBabies,
+        unassignedCount: unassignedBabies.length,
+        shortageCaregivers,
+        isFullyCovered: unassignedBabies.length === 0,
+        babyCoverageById,
+      };
+    });
+  }, [currentWeekDays, data, activeBabies]);
+
+  const selectedDayCoverage = dailyCoverage[selectedDayIndex] || dailyCoverage[0];
+
+  // Caregiver weekly work days quota analysis:
+  // Rule: not per shift but per day work; if they have taken 5 days of ngasuh work they cannot be scheduled for the other 2 days
+  const MAX_WORK_DAYS = 5;
+  const caregiverWorkStats = useMemo(() => {
+    return (pengasuhList || []).map((caregiver) => {
+      const workCheck = computeCaregiverWeeklyWorkDays(
+        caregiver.nama,
+        weekStartStr,
+        data || []
+      );
+      const isAvailable = workCheck.workDaysCount < MAX_WORK_DAYS;
+      const isTrained = caregiver.is_trained !== false && caregiver.training_status !== 'Belum Ditraining';
+      const hoursSummary = computePengasuhHoursSummary(caregiver, data || []);
+
+      // Check whether this caregiver can work on the current inspection day
+      const canWorkOnInspectionDay =
+        workCheck.workDates.includes(currentInspectionDay.dateStr) ||
+        workCheck.workDaysCount < MAX_WORK_DAYS;
+
+      return {
+        caregiver,
+        workCheck,
+        workDaysCount: workCheck.workDaysCount,
+        remainingDays: workCheck.remainingDays,
+        isAvailable,
+        isTrained,
+        maxReached: workCheck.isMaxDaysReached,
+        canWorkOnInspectionDay,
+        totalHours: hoursSummary.totalHours,
+        scheduledHours: hoursSummary.scheduledHours,
+        workDates: workCheck.workDates,
+        offDates: workCheck.offDates,
+      };
+    });
+  }, [pengasuhList, data, weekStartStr, currentInspectionDay.dateStr]);
+
+  const availableCaregivers = caregiverWorkStats.filter((c) => c.isAvailable);
+  const maxedCaregivers = caregiverWorkStats.filter((c) => c.maxReached);
+
+  // Shifts on the currently selected form date (excluding the shift being edited)
+  const dayShiftsOnFormDate = useMemo(() => {
+    return (data || []).filter(
+      (j) => j.tanggal === formData.tanggal && (!editingItem || j.id !== editingItem.id)
+    );
+  }, [data, formData.tanggal, editingItem]);
+
+  // Real-time 24-hour coverage status for each baby on the modal's selected date
+  const modalBabyCoverageByName = useMemo(() => {
+    const map: Record<string, Baby24HourCoverageResult> = {};
+    activeBabies.forEach((b) => {
+      map[b.nama] = computeBaby24HourCoverage(b.nama, dayShiftsOnFormDate);
+    });
+    return map;
+  }, [activeBabies, dayShiftsOnFormDate]);
+
+  const openAddModal = (initialDate?: string, initialPengasuh?: string) => {
+    setEditingItem(null);
+    const targetDate = initialDate || currentInspectionDay.dateStr;
+    const shiftsOnTargetDate = (data || []).filter((j) => j.tanggal === targetDate);
+    const usedShiftTimes = new Set(
+      shiftsOnTargetDate.map((s) => (s.shift_jam_manual || s.jam_shift || s.shift || '').trim())
+    );
+    const firstUnusedShift =
+      RUTH_SHIFTS.find((sh) => !usedShiftTimes.has(sh.time))?.time || '00:00 - 09:00';
+
+    setFormData({
+      nama_pengasuh: initialPengasuh || pengasuhList[0]?.nama || '',
+      shift_jam_manual: firstUnusedShift,
+      durasi_jam: calculateShiftDurationHours(firstUnusedShift),
+      status: 'Hadir',
+      tanggal: targetDate,
+      bayi_1: '',
+      bayi_2: '',
+      bayi_3: '',
+      catatan: '',
+    });
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (item: JadwalPengasuh) => {
+    setEditingItem(item);
+    const shiftTime = item.shift_jam_manual || item.jam_shift || item.shift || '00:00 - 09:00';
+    setFormData({
+      nama_pengasuh: item.nama_pengasuh || item.pengasuh || '',
+      shift_jam_manual: shiftTime,
+      durasi_jam: calculateShiftDurationHours(shiftTime, item.durasi_jam),
+      status: (item.status || 'Hadir') as any,
+      tanggal: item.tanggal,
+      bayi_1: item.bayi_1 || '',
+      bayi_2: item.bayi_2 || '',
+      bayi_3: item.bayi_3 || '',
+      catatan: item.catatan || '',
+    });
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!formData.nama_pengasuh.trim()) {
+      setFormError('Harap pilih nama pengasuh bertugas.');
+      return;
+    }
+
+    if (isForbiddenWorkDay) {
+      setFormError(modalWorkDaysCheck?.validationReason || 'Pengasuh telah mencapai batas maksimal 5 hari kerja mengasuh minggu ini dan wajib libur 2 hari.');
+      return;
+    }
+
+    const computedHours = calculateShiftDurationHours(
+      formData.shift_jam_manual,
+      formData.durasi_jam
+    );
+
+    const payload = {
+      ...formData,
+      pengasuh: formData.nama_pengasuh,
+      jam_shift: formData.shift_jam_manual,
+      shift: formData.shift_jam_manual as any,
+      durasi_jam: computedHours,
+    };
+
+    if (editingItem) {
+      await onEdit(editingItem.id, payload);
+    } else {
+      await onAdd(payload);
+    }
+    setIsModalOpen(false);
+  };
+
+  const filteredData = (data || [])
+    .filter((j) => {
+      if (!j) return false;
+      const term = (searchTerm || '').toLowerCase();
+      const name = (j.nama_pengasuh || j.pengasuh || '').toLowerCase();
+      const shift = (j.shift_jam_manual || j.jam_shift || j.shift || '').toLowerCase();
+      const b1 = (j.bayi_1 || '').toLowerCase();
+      const b2 = (j.bayi_2 || '').toLowerCase();
+      const b3 = (j.bayi_3 || '').toLowerCase();
+
+      const matchesSearch =
+        name.includes(term) ||
+        shift.includes(term) ||
+        b1.includes(term) ||
+        b2.includes(term) ||
+        b3.includes(term);
+
+      const matchesDate = !filterDate || j.tanggal === filterDate;
+      const matchesStatus = filterStatus === 'ALL' || j.status === filterStatus;
+      return matchesSearch && matchesDate && matchesStatus;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'date_asc') return (a.tanggal || '').localeCompare(b.tanggal || '');
+      if (sortBy === 'date_desc') return (b.tanggal || '').localeCompare(a.tanggal || '');
+      if (sortBy === 'name_asc') return (a.nama_pengasuh || '').localeCompare(b.nama_pengasuh || '');
+      return 0;
+    });
+
+  const activeFiltersCount = [
+    Boolean(filterDate),
+    filterStatus !== 'ALL',
+    sortBy !== 'date_asc',
+  ].filter(Boolean).length;
+
+  const handleResetFilters = () => {
+    setFilterDate('');
+    setFilterStatus('ALL');
+    setSortBy('date_asc');
+  };
+
+  const activeFilterChips: FilterChip[] = [];
+  if (filterDate) activeFilterChips.push({ key: 'date', label: `Tanggal: ${filterDate}`, onRemove: () => setFilterDate('') });
+  if (filterStatus !== 'ALL') activeFilterChips.push({ key: 'status', label: `Status: ${filterStatus}`, onRemove: () => setFilterStatus('ALL') });
+  if (sortBy !== 'date_asc') activeFilterChips.push({ key: 'sort', label: `Urutan Kustom`, onRemove: () => setSortBy('date_asc') });
+
+  const getStatusBadge = (status?: string) => {
+    switch (status) {
+      case 'Hadir':
+        return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+      case 'Izin':
+        return 'bg-indigo-100 text-indigo-800 border-indigo-300';
+      case 'Tukar Shift':
+        return 'bg-amber-100 text-amber-800 border-amber-300';
+      case 'Cuti':
+        return 'bg-gray-200 text-gray-700 border-gray-300';
+      default:
+        return 'bg-purple-100 text-[#3E0F8D] border-purple-300';
+    }
+  };
+
+  // Selected pengasuh info in modal
+  const selectedPengasuhObj = pengasuhList.find((p) => p.nama === formData.nama_pengasuh);
+  const selectedPengasuhHours = useMemo(() => {
+    const schedulesExcludingCurrent = (data || []).filter(
+      (j) => !editingItem || j.id !== editingItem.id
+    );
+    return computePengasuhHoursSummary(
+      selectedPengasuhObj || { nama: formData.nama_pengasuh, jam_manual: 0 },
+      schedulesExcludingCurrent
+    );
+  }, [selectedPengasuhObj, formData.nama_pengasuh, data, editingItem]);
+
+  // Modal validation for caregiver weekly 5-day work limit
+  // "if they have taken 5 days of ngasuh work they cannot be scheduled for the other 2 days"
+  const modalWorkDaysCheck = useMemo(() => {
+    if (!formData.nama_pengasuh || !formData.tanggal) return null;
+    return computeCaregiverWeeklyWorkDays(
+      formData.nama_pengasuh,
+      formData.tanggal,
+      data || [],
+      editingItem?.id
+    );
+  }, [formData.nama_pengasuh, formData.tanggal, data, editingItem]);
+
+  const isForbiddenWorkDay = Boolean(
+    modalWorkDaysCheck &&
+    formData.status !== 'Cuti' &&
+    formData.status !== 'Izin' &&
+    !modalWorkDaysCheck.canScheduleOnTargetDate
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* ========================================================================= */}
+      {/* AUDIT PENJADWALAN MINGGUAN & KESIAPAN RELAWAN (UI BOX)                   */}
+      {/* ========================================================================= */}
+      <div className="bg-white rounded-2xl shadow-sm border border-purple-200 overflow-hidden">
+        {/* Box Header */}
+        <div className="p-5 bg-gradient-to-r from-[#3E0F8D] via-[#5416BE] to-[#9564DD] text-white">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div>
+              <div className="flex items-center space-x-2">
+                <span className="px-2.5 py-0.5 rounded-md bg-[#E4DA72] text-[#3E0F8D] text-xs font-black uppercase tracking-wide">
+                  SOP Operasional RUTH
+                </span>
+                <span className="text-xs bg-white/20 px-2 py-0.5 rounded-md backdrop-blur-xs font-mono">
+                  Batas Kerja: Maks. 5 Hari / Minggu
+                </span>
+              </div>
+              <h2 className="text-lg sm:text-xl font-black mt-1.5 flex items-center space-x-2">
+                <CalendarClock className="w-5 h-5 text-[#E4DA72]" />
+                <span>Monitoring Penjadwalan Mingguan & Kesiapan Pengasuh</span>
+              </h2>
+              <p className="text-xs text-purple-100 mt-1 max-w-2xl leading-relaxed">
+                Pemeriksaan harian bayi belum terhandle, kekurangan pengasuh (1 pengasuh : 3 bayi), dan aturan hari kerja pengasuh (maksimal 5 hari kerja ngasuh per minggu, wajib 2 hari libur).
+              </p>
+            </div>
+
+            {/* Week navigation */}
+            <div className="flex items-center space-x-2 bg-black/20 p-1.5 rounded-xl border border-white/20 shrink-0">
+              <button
+                onClick={() => setWeekOffset((prev) => prev - 1)}
+                title="Minggu Sebelumnya"
+                className="p-1.5 hover:bg-white/20 text-white rounded-lg transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="px-3 py-1 text-center">
+                <div className="text-[10px] uppercase font-bold text-purple-200">Periode Audit</div>
+                <div className="text-xs font-extrabold whitespace-nowrap font-mono">
+                  {formatDate(weekStartStr)} - {formatDate(weekEndStr)}
+                </div>
+              </div>
+              <button
+                onClick={() => setWeekOffset((prev) => prev + 1)}
+                title="Minggu Berikutnya"
+                className="p-1.5 hover:bg-white/20 text-white rounded-lg transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              {weekOffset !== 0 && (
+                <button
+                  onClick={() => setWeekOffset(0)}
+                  className="text-[10px] font-bold px-2 py-1 bg-white/20 hover:bg-white/30 rounded-md transition-colors text-white"
+                >
+                  Minggu Ini
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Quick Metrics Bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4 pt-4 border-t border-white/15">
+            <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
+              <div className="text-[11px] text-purple-200 font-medium">Bayi Belum Kehandle Hari Ini:</div>
+              <div className="flex items-baseline space-x-2 mt-0.5">
+                <span className={`text-xl font-black ${selectedDayCoverage.unassignedCount > 0 ? 'text-[#E4DA72]' : 'text-emerald-300'}`}>
+                  {selectedDayCoverage.unassignedCount} Bayi
+                </span>
+                <span className="text-[11px] text-purple-200">
+                  (dari {activeBabies.length} bayi di yayasan)
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
+              <div className="text-[11px] text-purple-200 font-medium">Kekurangan Pengasuh Hari Ini:</div>
+              <div className="flex items-baseline space-x-2 mt-0.5">
+                <span className={`text-xl font-black ${selectedDayCoverage.shortageCaregivers > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                  {selectedDayCoverage.shortageCaregivers} Pengasuh
+                </span>
+                <span className="text-[11px] text-purple-200">
+                  {selectedDayCoverage.shortageCaregivers > 0 ? 'diperlukan segera' : 'kebutuhan tercukupi'}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
+              <div className="text-[11px] text-purple-200 font-medium">Pengasuh Siap Tugas (&lt; 5 Hari Kerja):</div>
+              <div className="flex items-baseline space-x-2 mt-0.5">
+                <span className="text-xl font-black text-white">
+                  {availableCaregivers.length} Pengasuh
+                </span>
+                <span className="text-[11px] text-purple-200">
+                  ({maxedCaregivers.length} batas 5 hari / wajib libur)
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 7-Day Interactive Coverage Strip */}
+        <div className="p-4 bg-purple-50/50 border-b border-purple-100">
+          <div className="text-xs font-extrabold text-[#3E0F8D] uppercase tracking-wider mb-2.5 flex items-center justify-between">
+            <span>Pilih Hari Audit (Senin s/d Minggu):</span>
+            <span className="text-[11px] font-normal text-gray-500">
+              Klik hari untuk melihat bayi belum kehandle & jadwal
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+            {dailyCoverage.map((day, idx) => {
+              const isSelected = selectedDayIndex === idx;
+              const hasGaps = day.unassignedCount > 0;
+
+              return (
+                <button
+                  key={day.dateStr}
+                  type="button"
+                  onClick={() => setSelectedDayIndex(idx)}
+                  className={`p-2.5 rounded-xl text-left transition-all border cursor-pointer ${
+                    isSelected
+                      ? 'bg-white border-[#3E0F8D] shadow-md ring-2 ring-[#3E0F8D]/20'
+                      : 'bg-white/80 hover:bg-white border-gray-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-gray-900">{day.dayName}</span>
+                    <span className="text-[10px] font-mono text-gray-500">
+                      {day.dateStr.slice(8)}/{day.dateStr.slice(5, 7)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2">
+                    {hasGaps ? (
+                      <div className="space-y-1">
+                        <span className="inline-flex items-center space-x-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                          <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                          <span>{day.unassignedCount} Bayi Terlewat</span>
+                        </span>
+                        <div className="text-[10px] text-gray-500 font-medium leading-tight">
+                          Kurang <strong className="text-rose-600">{day.shortageCaregivers}</strong> pengasuh
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <span className="inline-flex items-center space-x-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                          <span>Lengkap</span>
+                        </span>
+                        <div className="text-[10px] text-gray-500 font-medium">
+                          {day.shiftsCount} shift aktif
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Detailed Breakdown for Selected Day + Available Volunteers Box */}
+        <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-6 bg-white">
+          {/* Column Left: Status Bayi pada Hari Terpilih */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-extrabold text-gray-900 text-sm flex items-center space-x-2">
+                  <Baby className="w-4 h-4 text-[#3E0F8D]" />
+                  <span>
+                    Audit Bayi: {selectedDayCoverage.dayName}, {formatDate(selectedDayCoverage.dateStr)}
+                  </span>
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Pemeriksaan status bayi yang tinggal di yayasan pada tanggal ini.
+                </p>
+              </div>
+
+              {canEdit && selectedDayCoverage.unassignedCount > 0 && (
+                <button
+                  onClick={() => openAddModal(selectedDayCoverage.dateStr)}
+                  className="px-3 py-1.5 bg-[#3E0F8D] hover:bg-[#28095E] text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center space-x-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Tambah Shift Hari Ini</span>
+                </button>
+              )}
+            </div>
+
+            {/* If there are unassigned babies */}
+            {selectedDayCoverage.unassignedCount > 0 ? (
+              <div className="p-4 bg-amber-50/80 rounded-xl border border-amber-200 space-y-3">
+                <div className="flex items-start space-x-2.5">
+                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <h4 className="font-bold text-amber-900 text-xs">
+                      Perhatian: {selectedDayCoverage.unassignedCount} Bayi Belum Memiliki Pengasuh Terjadwal!
+                    </h4>
+                    <p className="text-[11px] text-amber-800 mt-0.5 leading-relaxed">
+                      Sistem mendeteksi kekurangan minimal <strong>{selectedDayCoverage.shortageCaregivers} pengasuh</strong> untuk mengasuh bayi-bayi di bawah ini pada hari {selectedDayCoverage.dayName}:
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  {selectedDayCoverage.unassignedBabies.map((b) => {
+                    const cov = selectedDayCoverage.babyCoverageById?.[b.id];
+                    const uncoveredText = cov?.uncoveredRanges?.length
+                      ? cov.uncoveredRanges.join(' & ')
+                      : '00:00 - 24:00';
+                    return (
+                      <div
+                        key={b.id}
+                        className="bg-white p-2.5 rounded-lg border border-amber-300/70 shadow-xs flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center space-x-2 min-w-0">
+                          <div className="w-7 h-7 rounded-lg bg-pink-100 text-pink-700 flex items-center justify-center text-xs font-black shrink-0">
+                            {b.nama.charAt(0)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-gray-900 truncate">
+                              {maskPHI(b.nama, isMaskedPHI)}
+                            </div>
+                            <div className="text-[10px] text-rose-700 font-semibold leading-snug">
+                              Belum terhandle pada jam: {uncoveredText}
+                            </div>
+                            <div className="text-[10px] text-gray-500 truncate">
+                              TTL: {maskPHI(b.tempat_tanggal_lahir || 'Data TTL belum ada', isMaskedPHI)}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded shrink-0">
+                          Belum Kehandle
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center space-x-3 text-xs text-emerald-900">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <div>
+                  <strong className="block font-bold">Semua Bayi Telah Tercover!</strong>
+                  <span>Seluruh {activeBabies.length} bayi yang tinggal di yayasan telah dialokasikan ke jadwal pengasuh untuk hari ini.</span>
+                </div>
+              </div>
+            )}
+
+            {/* List of babies already assigned on this day */}
+            {selectedDayCoverage.assignedBabies.length > 0 && (
+              <div className="space-y-2">
+                <span className="text-xs font-bold text-gray-700 block">
+                  Bayi yang Sudah Terjadwal ({selectedDayCoverage.assignedBabies.length} Bayi):
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedDayCoverage.assignedBabies.map((b) => (
+                    <span
+                      key={b.id}
+                      className="text-[11px] bg-purple-50 text-[#3E0F8D] font-medium px-2.5 py-1 rounded-lg border border-purple-200 flex items-center space-x-1"
+                    >
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                      <span>{maskPHI(b.nama, isMaskedPHI)}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Column Right: Caregiver Work Days Quota Box (Maks. 5 Hari Kerja / Minggu, Wajib 2 Hari Libur) */}
+          <div className="lg:col-span-5 bg-purple-50/60 p-4 rounded-xl border border-purple-200 space-y-3 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <h3 className="font-extrabold text-[#3E0F8D] text-xs flex items-center space-x-1.5 uppercase tracking-wide">
+                  <Users className="w-4 h-4 text-[#3E0F8D]" />
+                  <span>Kesiapan Hari Kerja Pengasuh Minggu Ini</span>
+                </h3>
+                <span className="text-[10px] font-bold px-2 py-0.5 bg-[#3E0F8D] text-[#E4DA72] rounded-full">
+                  Maks. 5 Hari / Minggu
+                </span>
+              </div>
+              <p className="text-[11px] text-gray-600 leading-relaxed">
+                Aturan kerja: jika pengasuh sudah mengambil 5 hari kerja ngasuh, mereka wajib libur 2 hari dan tidak dapat dijadwalkan pada 2 hari lainnya.
+              </p>
+
+              {/* List of Caregivers with Work Day Status */}
+              <div className="mt-3 space-y-2">
+                {caregiverWorkStats.map(({ caregiver, workDaysCount, remainingDays, maxReached, canWorkOnInspectionDay, isTrained, totalHours, workDates, offDates }) => (
+                  <div
+                    key={caregiver.id}
+                    className={`p-3 rounded-xl border transition-all ${
+                      maxReached
+                        ? 'bg-rose-50/60 border-rose-300'
+                        : 'bg-white border-purple-200 shadow-xs hover:border-[#9564DD]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1 min-w-0 pr-2">
+                        <div className="flex items-center space-x-1.5">
+                          <h4 className="text-xs font-bold text-gray-900 leading-tight truncate">
+                            {maskPHI(caregiver.nama, isMaskedPHI)}
+                          </h4>
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-gray-100 text-gray-700 shrink-0 font-medium">
+                            {caregiver.tipe || 'Pengasuh'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          {maxReached ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300">
+                              5/5 Hari Kerja (Batas Maksimal • Wajib 2 Hari Libur)
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-[#3E0F8D] border border-purple-200 font-bold">
+                              {workDaysCount}/5 Hari Kerja ({remainingDays} Hari Sisa)
+                            </span>
+                          )}
+
+                          {isTrained ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center space-x-0.5">
+                              <Award className="w-3 h-3 text-emerald-600 inline mr-0.5" />
+                              <span>Sudah Ditraining</span>
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 flex items-center space-x-0.5">
+                              <AlertCircle className="w-3 h-3 text-amber-600 inline mr-0.5" />
+                              <span>Belum Ditraining</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Off Days / Work Days Detail */}
+                        <div className="mt-1.5 text-[10px]">
+                          {maxReached ? (
+                            <span className="text-rose-700 font-semibold">
+                              Wajib Libur 2 Hari: {offDates.map(o => o.dayName).join(', ')}
+                            </span>
+                          ) : (
+                            <span className="text-gray-500">
+                              Hari Libur Tersisa: {offDates.map(o => o.dayName).join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {canEdit && (
+                        <div className="shrink-0">
+                          {canWorkOnInspectionDay ? (
+                            <button
+                              type="button"
+                              onClick={() => openAddModal(selectedDayCoverage.dateStr, caregiver.nama)}
+                              className="px-2.5 py-1 bg-purple-100 hover:bg-[#3E0F8D] hover:text-white text-[#3E0F8D] rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer shadow-xs"
+                            >
+                              + Tugaskan
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              title={`Pengasuh telah 5 hari kerja minggu ini. Wajib libur pada hari ${currentInspectionDay.dayName}.`}
+                              className="px-2 py-1 rounded-lg bg-gray-200 text-gray-500 text-[10px] font-bold shrink-0 cursor-not-allowed border border-gray-300"
+                            >
+                              Wajib Libur
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Work Days Progress Bar */}
+                    <div className="mt-2 pt-2 border-t border-gray-100">
+                      <div className="flex items-center justify-between text-[10px] text-gray-600 mb-1">
+                        <span>
+                          Hari Kerja Minggu Ini: <strong>{workDaysCount}</strong> / {MAX_WORK_DAYS} Hari
+                        </span>
+                        <span className={`font-bold ${maxReached ? 'text-rose-600' : 'text-[#3E0F8D]'}`}>
+                          {maxReached ? 'Wajib 2 Hari Libur' : `Sisa: ${remainingDays} hari`}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            maxReached ? 'bg-rose-500' : workDaysCount >= 4 ? 'bg-amber-500' : 'bg-[#9564DD]'
+                          }`}
+                          style={{ width: `${Math.min(100, (workDaysCount / MAX_WORK_DAYS) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Maxed-out Caregivers Notice */}
+              {maxedCaregivers.length > 0 && (
+                <div className="mt-3 pt-3 border-t border-purple-200/60">
+                  <span className="text-[11px] font-bold text-gray-700 block mb-1">
+                    Pengasuh Batas 5 Hari Kerja (Wajib 2 Hari Libur):
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {maxedCaregivers.map(({ caregiver, offDates }) => (
+                      <span
+                        key={caregiver.id}
+                        className="text-[10px] px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-medium"
+                      >
+                        {maskPHI(caregiver.nama, isMaskedPHI)} (Libur: {offDates.map(o => o.dayName).join(', ')})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="text-[10px] text-gray-500 bg-white/70 p-2 rounded-lg border border-purple-100">
+              💡 <strong>Aturan Yayasan:</strong> Setiap relawan dibatasi maksimal 5 shift per minggu untuk mencegah kelelahan dan menjaga konsentrasi perawatan bayi.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* SHIFT SCHEDULE LIST & CONTROLS                                            */}
+      {/* ========================================================================= */}
+      <div className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <div className="flex items-center space-x-2">
+              <h2 className="text-xl font-extrabold text-[#3E0F8D]">Daftar Jadwal Shift Pengasuh</h2>
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-purple-100 text-[#3E0F8D] font-bold border border-purple-200">
+                {filteredData.length} Jadwal
+              </span>
+            </div>
+            <p className="text-sm text-gray-500 mt-1">
+              Roster Jadwal Shift Operasional Yayasan RUTH (Tersedia 11 Pilihan Shift Pengasuhan).
+            </p>
+          </div>
+
+          <div className="flex items-center space-x-3">
+            {canEdit && (
+              <button
+                id="btn-add-jadwal"
+                onClick={() => openAddModal()}
+                className="flex items-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[#E4DA72]" />
+                <span>+ Buat Jadwal Shift</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Search & Date Filter Bar */}
+        <div className="mt-5 pt-4 border-t border-gray-100">
+          <SearchFilterBar
+            searchId="search-jadwal-input"
+            searchTerm={searchTerm}
+            onSearchChange={setSearchTerm}
+            searchPlaceholder="Cari nama pengasuh, jam shift, nama bayi..."
+            activeFiltersCount={activeFiltersCount}
+            onResetFilters={handleResetFilters}
+            activeFilterChips={activeFilterChips}
+            title="Filter Pencarian Jadwal Shift"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
+              <FilterColumn title="TANGGAL SHIFT">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-gray-600">
+                    Pilih Tanggal Spesifik
+                  </label>
+                  <input
+                    type="date"
+                    value={filterDate}
+                    onChange={(e) => setFilterDate(e.target.value)}
+                    className={`w-full py-2 px-3 bg-gray-50 hover:bg-gray-100/80 focus:bg-white border rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#9564DD] transition-all cursor-pointer ${
+                      filterDate ? 'border-purple-300 font-bold text-[#3E0F8D] bg-purple-50/40' : 'border-gray-200 text-gray-700'
+                    }`}
+                  />
+                </div>
+              </FilterColumn>
+
+              <FilterColumn title="STATUS SHIFT">
+                <FilterSelect
+                  label="Status Kehadiran"
+                  value={filterStatus}
+                  onChange={setFilterStatus}
+                  options={[
+                    { label: 'Semua Status', value: 'ALL' },
+                    { label: 'Hadir', value: 'Hadir' },
+                    { label: 'Tukar Shift', value: 'Tukar Shift' },
+                    { label: 'Izin', value: 'Izin' },
+                    { label: 'Cuti', value: 'Cuti' },
+                  ]}
+                />
+              </FilterColumn>
+
+              <FilterColumn title="URUTKAN DATA">
+                <FilterSelect
+                  label="Urutkan Berdasarkan"
+                  value={sortBy}
+                  onChange={setSortBy}
+                  options={[
+                    { label: 'Tanggal Terdekat', value: 'date_asc' },
+                    { label: 'Tanggal Terjauh', value: 'date_desc' },
+                    { label: 'Nama Pengasuh (A - Z)', value: 'name_asc' },
+                  ]}
+                />
+              </FilterColumn>
+            </div>
+          </SearchFilterBar>
+        </div>
+      </div>
+
+      {/* Grid of Shift Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {filteredData.map((j) => (
+          <div
+            key={j.id}
+            id={`jadwal-card-${j.id}`}
+            className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
+          >
+            <div>
+              <div className="flex items-start justify-between">
+                <div className="flex items-center space-x-3">
+                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] font-extrabold flex items-center justify-center text-sm border border-purple-200">
+                    <User className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-sm sm:text-base leading-tight">
+                      {maskPHI(j.nama_pengasuh || j.pengasuh || 'Pengasuh', isMaskedPHI)}
+                    </h3>
+                    <div className="flex items-center space-x-1.5 mt-1">
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getStatusBadge(j.status)}`}>
+                        {j.status || 'Hadir'}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#9564DD] bg-purple-50 px-2 py-0.5 rounded border border-purple-200 font-mono">
+                        {j.shift_jam_manual || j.jam_shift || j.shift || '00:00 - 09:00'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {canEdit && (
+                  <div className="flex items-center space-x-1">
+                    <button
+                      id={`edit-jadwal-${j.id}`}
+                      onClick={() => openEditModal(j)}
+                      title="Edit Jadwal Shift"
+                      className="p-1.5 text-gray-500 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      id={`archive-jadwal-${j.id}`}
+                      onClick={() => setArchiveTarget({ id: j.id, nama: `${j.nama_pengasuh || j.pengasuh} (${j.tanggal})` })}
+                      title="Arsipkan Jadwal"
+                      className="p-1.5 text-gray-500 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Archive className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Date & Shift Info */}
+              <div className="mt-4 space-y-2 text-xs text-gray-600 border-t border-gray-100 pt-3">
+                <div className="flex items-center space-x-2">
+                  <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  <span className="text-gray-500">Tanggal:</span>
+                  <span className="text-gray-900 font-bold">{formatDate(j.tanggal)}</span>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Clock className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                  <span className="text-gray-500">Waktu & Durasi:</span>
+                  <span className="text-purple-800 font-extrabold font-mono">
+                    {j.shift_jam_manual || j.jam_shift || j.shift || '00:00 - 09:00'} ({calculateShiftDurationHours(j.shift_jam_manual || j.jam_shift || j.shift, j.durasi_jam)} Jam)
+                  </span>
+                </div>
+              </div>
+
+              {/* Bayi Yang Diasuh */}
+              <div className="mt-3 p-3 bg-purple-50/60 rounded-xl border border-purple-100 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-bold text-[#3E0F8D]">
+                  <span className="flex items-center space-x-1">
+                    <Baby className="w-3.5 h-3.5" />
+                    <span>Bayi Asuhan Hari Ini:</span>
+                  </span>
+                  <span className="text-[10px] text-gray-500">
+                    Maks. 3 Bayi
+                  </span>
+                </div>
+
+                <div className="space-y-1 pt-1">
+                  {j.bayi_1 && (
+                    <div className="text-xs bg-white px-2.5 py-1 rounded-md border border-purple-200/80 font-medium text-gray-900 flex items-center justify-between">
+                      <span>Bayi 1: {maskPHI(j.bayi_1, isMaskedPHI)}</span>
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    </div>
+                  )}
+                  {j.bayi_2 && (
+                    <div className="text-xs bg-white px-2.5 py-1 rounded-md border border-purple-200/80 font-medium text-gray-900 flex items-center justify-between">
+                      <span>Bayi 2: {maskPHI(j.bayi_2, isMaskedPHI)}</span>
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    </div>
+                  )}
+                  {j.bayi_3 && (
+                    <div className="text-xs bg-white px-2.5 py-1 rounded-md border border-purple-200/80 font-medium text-gray-900 flex items-center justify-between">
+                      <span>Bayi 3: {maskPHI(j.bayi_3, isMaskedPHI)}</span>
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    </div>
+                  )}
+                  {!j.bayi_1 && !j.bayi_2 && !j.bayi_3 && (
+                    <div className="text-[11px] text-amber-700 italic bg-amber-50 p-1.5 rounded border border-amber-200">
+                      Belum ada bayi yang dialokasikan ke shift ini.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {j.catatan && (
+                <div className="mt-3 text-xs text-gray-500 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                  <span className="font-semibold text-gray-700">Catatan:</span> {maskPHI(j.catatan, isMaskedPHI)}
+                </div>
+              )}
+            </div>
+
+            {/* Cryptographic Hash footer */}
+            <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
+              <div className="flex items-center space-x-1.5 text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md font-mono border border-emerald-200">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span title={`SHA-256 HMAC: ${j.data_hash}`}>
+                  Hash: {j.data_hash ? j.data_hash.substring(0, 10) + '...' : 'Tervalidasi'}
+                </span>
+              </div>
+              <span className="text-gray-400 text-[10px]">ID: {j.id}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {filteredData.length === 0 && (
+        <div className="bg-white rounded-2xl p-12 text-center border border-gray-200">
+          <AlertCircle className="w-12 h-12 text-gray-400 mx-auto mb-3" />
+          <p className="text-base font-bold text-gray-700">Tidak ada jadwal shift yang cocok</p>
+          <p className="text-xs text-gray-500 mt-1">Gunakan tombol "+ Buat Jadwal Shift" di atas untuk menambahkan jadwal.</p>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL INPUT / EDIT JADWAL SHIFT (3-HOUR SYSTEM)                           */}
+      {/* ========================================================================= */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+              <div>
+                <h3 className="text-lg font-black text-[#3E0F8D]">
+                  {editingItem ? 'Edit Jadwal Shift Pengasuh' : 'Buat Jadwal Shift Baru RUTH'}
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Tersedia 11 opsi shift operasional pengasuhan yayasan.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4 mt-4 text-xs">
+              {formError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl font-bold flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>{formError}</span>
+                </div>
+              )}
+              {/* Tanggal & Kehadiran */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Tanggal Shift *</label>
+                  <input
+                    type="date"
+                    required
+                    value={formData.tanggal}
+                    onChange={(e) => setFormData({ ...formData, tanggal: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                  />
+                  <span className="text-[10px] text-gray-400 block mt-0.5">
+                    Alokasi bayi dievaluasi per hari (00:00)
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Status Kehadiran *</label>
+                  <select
+                    value={formData.status}
+                    onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                  >
+                    <option value="Hadir">Hadir</option>
+                    <option value="Tukar Shift">Tukar Shift</option>
+                    <option value="Izin">Izin</option>
+                    <option value="Cuti">Cuti</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Pengasuh Picker with Training, Total Hours & Quota Indicators */}
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Pilih Pengasuh Bertugas *</label>
+                <select
+                  required
+                  value={formData.nama_pengasuh}
+                  onChange={(e) => setFormData({ ...formData, nama_pengasuh: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                >
+                  <option value="">
+                    {pengasuhList.length === 0
+                      ? '-- Belum ada data pengasuh (Tambahkan di tab Data Pengasuh) --'
+                      : '-- Pilih Pengasuh --'}
+                  </option>
+                  {pengasuhList.map((p) => {
+                    const pCheck = computeCaregiverWeeklyWorkDays(p.nama, formData.tanggal, data || [], editingItem?.id);
+                    const isTr = p.is_trained !== false && p.training_status !== 'Belum Ditraining';
+                    const isFull = !pCheck.canScheduleOnTargetDate;
+                    return (
+                      <option key={p.id} value={p.nama}>
+                        {p.nama} ({p.tipe || 'Tetap'} • {pCheck.workDaysCount}/5 Hari Kerja{isFull ? ' • BATAS 5 HARI (Wajib Libur)' : ''} • {isTr ? 'Sudah Ditraining' : 'Belum Ditraining'})
+                      </option>
+                    );
+                  })}
+                </select>
+
+                {/* Live Total Hours Summary for Selected Pengasuh */}
+                {formData.nama_pengasuh && (
+                  <div className="mt-2 p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-[11px] flex items-center justify-between">
+                    <div>
+                      <span className="font-bold text-emerald-900 block">
+                        Akumulasi Jam Mengasuh Bayi ({formData.nama_pengasuh}):
+                      </span>
+                      <span className="text-emerald-800">
+                        Saat ini: <strong>{selectedPengasuhHours.totalHours} Jam</strong> + Shift ini (<strong>{Number(formData.durasi_jam || 0)} Jam</strong>)
+                      </span>
+                    </div>
+                    <span className="font-black text-emerald-900 bg-white px-2.5 py-1 rounded-lg border border-emerald-300 font-mono shrink-0">
+                      Total: {Number((selectedPengasuhHours.totalHours + Number(formData.durasi_jam || 0)).toFixed(1))} Jam
+                    </span>
+                  </div>
+                )}
+
+                {/* 5-Day Work Limit & Status Indicator in Modal */}
+                {formData.nama_pengasuh && modalWorkDaysCheck && (
+                  <div className={`mt-2 p-2.5 rounded-xl border text-[11px] ${
+                    isForbiddenWorkDay
+                      ? 'bg-rose-50 border-rose-300 text-rose-950 shadow-xs'
+                      : modalWorkDaysCheck.isMaxDaysReached
+                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                      : 'bg-purple-50 border-purple-200 text-purple-950'
+                  }`}>
+                    <div className="flex items-center justify-between font-bold">
+                      <span className="flex items-center space-x-1">
+                        <CalendarClock className="w-3.5 h-3.5 text-[#3E0F8D]" />
+                        <span>Status Hari Kerja ({formatDate(modalWorkDaysCheck.weekStartStr)} - {formatDate(modalWorkDaysCheck.weekEndStr)}):</span>
+                      </span>
+                      <span className={`font-mono px-2 py-0.5 rounded text-[10px] ${
+                        isForbiddenWorkDay
+                          ? 'bg-rose-200 text-rose-900 font-extrabold'
+                          : modalWorkDaysCheck.isMaxDaysReached
+                          ? 'bg-amber-200 text-amber-900 font-extrabold'
+                          : 'bg-purple-200 text-[#3E0F8D]'
+                      }`}>
+                        {modalWorkDaysCheck.workDaysCount} / 5 Hari Kerja
+                      </span>
+                    </div>
+
+                    {isForbiddenWorkDay ? (
+                      <div className="mt-1.5 p-2 bg-white rounded-lg border border-rose-300 text-rose-800 leading-relaxed font-medium">
+                        <div className="flex items-start space-x-1.5">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                          <span>{modalWorkDaysCheck.validationReason}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-1 text-gray-600 space-y-0.5">
+                        <p>
+                          Hari kerja minggu ini: <strong>{modalWorkDaysCheck.workDates.length > 0 ? modalWorkDaysCheck.workDates.map(d => formatDate(d)).join(', ') : 'Belum ada jadwal'}</strong>.
+                        </p>
+                        <p className="text-gray-500">
+                          Hari libur wajib ({modalWorkDaysCheck.offDaysCount} hari): {modalWorkDaysCheck.offDates.map(o => o.dayName).join(', ')}.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Preset Shift Selection Buttons */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block font-bold text-gray-700">
+                    Pilih Jam Shift Roster *
+                  </label>
+                  <span className="text-[10px] text-purple-700 font-bold bg-purple-50 px-2 py-0.5 rounded">
+                    11 Pilihan Shift
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+                  {RUTH_SHIFTS.map((sh) => {
+                    const isSelected = formData.shift_jam_manual === sh.time;
+                    const shHours = calculateShiftDurationHours(sh.time);
+                    return (
+                      <button
+                        key={sh.time}
+                        type="button"
+                        onClick={() =>
+                          setFormData({
+                            ...formData,
+                            shift_jam_manual: sh.time,
+                            durasi_jam: shHours,
+                          })
+                        }
+                        className={`p-2 rounded-xl text-left border transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#3E0F8D] text-white border-[#3E0F8D] shadow-xs ring-2 ring-[#3E0F8D]/30'
+                            : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <div className="font-extrabold text-xs font-mono">{sh.time}</div>
+                        <div className={`text-[10px] ${isSelected ? 'text-purple-200' : 'text-gray-400'}`}>
+                          {shHours} Jam
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Manual Input field fallback & Inputable Duration Hours */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <span className="text-[10px] text-gray-500 block mb-1">
+                      Konfirmasi Waktu Jam Shift:
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={formData.shift_jam_manual}
+                      onChange={(e) => {
+                        const newVal = e.target.value;
+                        setFormData({
+                          ...formData,
+                          shift_jam_manual: newVal,
+                          durasi_jam: calculateShiftDurationHours(newVal),
+                        });
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none font-bold text-[#3E0F8D] font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] text-gray-500 block mb-1">
+                      Durasi Jam Mengasuh Shift Ini (Jam) *:
+                    </span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max="24"
+                      required
+                      value={formData.durasi_jam}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        setFormData({
+                          ...formData,
+                          durasi_jam: isNaN(val) ? 0 : val,
+                        });
+                      }}
+                      className="w-full px-3 py-2 border border-purple-300 bg-purple-50/40 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none font-black text-[#3E0F8D] font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Bayi Dropdowns (Bayi 1, Bayi 2, Bayi 3) - Available across all shift hours */}
+              <div className="bg-purple-50/70 p-4 rounded-xl border border-purple-200 space-y-3">
+                <div>
+                  <h4 className="font-extrabold text-[#3E0F8D] uppercase tracking-wide text-[11px]">
+                    Penugasan Bayi (Maksimal 3 Bayi per Pengasuh)
+                  </h4>
+                  <p className="text-[11px] text-gray-600 mt-0.5">
+                    Bayi dapat dipilih kembali pada jam shift lainnya di hari yang sama hingga penuh 24 jam (00:00 - 24:00).
+                  </p>
+                </div>
+
+                {/* Bayi 1 Dropdown */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Pilih Bayi 1</label>
+                  <select
+                    value={formData.bayi_1}
+                    onChange={(e) => setFormData({ ...formData, bayi_1: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                  >
+                    <option value="">-- Tidak ada / Kosongkan --</option>
+                    {activeBabies.map((b) => {
+                      const isSelectedInB2 = formData.bayi_2 === b.nama;
+                      const isSelectedInB3 = formData.bayi_3 === b.nama;
+                      const isDisabled = isSelectedInB2 || isSelectedInB3;
+                      const cov = modalBabyCoverageByName[b.nama];
+                      const statusLabel = isDisabled
+                        ? '(Sudah dipilih di slot lain)'
+                        : !cov?.hasAnyShift
+                        ? '(Belum ada jadwal hari ini • Kosong: 00:00 - 24:00)'
+                        : !cov.isFullyCovered24h
+                        ? `(Belum terhandle jam: ${cov.uncoveredRanges.join(' & ')})`
+                        : '(Sudah tercover 24 jam hari ini)';
+
+                      return (
+                        <option
+                          key={b.id}
+                          value={b.nama}
+                          disabled={isDisabled}
+                        >
+                          {b.nama} {statusLabel}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* Bayi 2 Dropdown */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Pilih Bayi 2</label>
+                  <select
+                    value={formData.bayi_2}
+                    onChange={(e) => setFormData({ ...formData, bayi_2: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                  >
+                    <option value="">-- Tidak ada / Kosongkan --</option>
+                    {activeBabies.map((b) => {
+                      const isSelectedInB1 = formData.bayi_1 === b.nama;
+                      const isSelectedInB3 = formData.bayi_3 === b.nama;
+                      const isDisabled = isSelectedInB1 || isSelectedInB3;
+                      const cov = modalBabyCoverageByName[b.nama];
+                      const statusLabel = isDisabled
+                        ? '(Sudah dipilih di slot lain)'
+                        : !cov?.hasAnyShift
+                        ? '(Belum ada jadwal hari ini • Kosong: 00:00 - 24:00)'
+                        : !cov.isFullyCovered24h
+                        ? `(Belum terhandle jam: ${cov.uncoveredRanges.join(' & ')})`
+                        : '(Sudah tercover 24 jam hari ini)';
+
+                      return (
+                        <option
+                          key={b.id}
+                          value={b.nama}
+                          disabled={isDisabled}
+                        >
+                          {b.nama} {statusLabel}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* Bayi 3 Dropdown */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Pilih Bayi 3</label>
+                  <select
+                    value={formData.bayi_3}
+                    onChange={(e) => setFormData({ ...formData, bayi_3: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                  >
+                    <option value="">-- Tidak ada / Kosongkan --</option>
+                    {activeBabies.map((b) => {
+                      const isSelectedInB1 = formData.bayi_1 === b.nama;
+                      const isSelectedInB2 = formData.bayi_2 === b.nama;
+                      const isDisabled = isSelectedInB1 || isSelectedInB2;
+                      const cov = modalBabyCoverageByName[b.nama];
+                      const statusLabel = isDisabled
+                        ? '(Sudah dipilih di slot lain)'
+                        : !cov?.hasAnyShift
+                        ? '(Belum ada jadwal hari ini • Kosong: 00:00 - 24:00)'
+                        : !cov.isFullyCovered24h
+                        ? `(Belum terhandle jam: ${cov.uncoveredRanges.join(' & ')})`
+                        : '(Sudah tercover 24 jam hari ini)';
+
+                      return (
+                        <option
+                          key={b.id}
+                          value={b.nama}
+                          disabled={isDisabled}
+                        >
+                          {b.nama} {statusLabel}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
+
+              {/* Catatan Shift */}
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Catatan Khusus Shift</label>
+                <textarea
+                  rows={2}
+                  value={formData.catatan}
+                  onChange={(e) => setFormData({ ...formData, catatan: e.target.value })}
+                  placeholder="Contoh: Jadwal mandi pagi, jadwal minum susu hypoallergenic, dll."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2 border border-gray-300 text-gray-700 rounded-xl text-xs font-semibold hover:bg-gray-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isForbiddenWorkDay}
+                  className={`px-5 py-2 rounded-xl text-xs font-semibold shadow-sm transition-all flex items-center space-x-1.5 ${
+                    isForbiddenWorkDay
+                      ? 'bg-gray-200 text-gray-500 cursor-not-allowed border border-gray-300'
+                      : 'bg-[#3E0F8D] hover:bg-[#28095E] text-white cursor-pointer'
+                  }`}
+                >
+                  {isForbiddenWorkDay ? (
+                    <>
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                      <span>Batas 5 Hari Kerja Tercapai (Wajib 2 Hari Libur)</span>
+                    </>
+                  ) : (
+                    <span>{editingItem ? 'Simpan Perubahan' : 'Jadwalkan Shift'}</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Archive Modal */}
+      {archiveTarget && (
+        <ArchiveConfirmModal
+          isOpen={true}
+          title="Arsipkan Jadwal Shift"
+          itemName={archiveTarget.nama}
+          module="RUTH"
+          category="Jadwal Pengasuh"
+          onClose={() => setArchiveTarget(null)}
+          onConfirm={async (reason) => {
+            await onDelete(archiveTarget.id, reason);
+            setArchiveTarget(null);
+          }}
+        />
+      )}
+    </div>
+  );
+};
