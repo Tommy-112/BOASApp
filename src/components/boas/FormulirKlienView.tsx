@@ -897,7 +897,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                     </div>
                     <div>
                       <h4 className="font-extrabold text-sm text-amber-950">
-                        Formulir Konfidensial Klien RUTH
+                        Formulir Klien RUTH
                       </h4>
                     </div>
                   </div>
