@@ -713,7 +713,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         <div className="space-y-4">
           {/* Back button and folder header bar */}
           <div className="bg-purple-50 rounded-2xl p-4 border border-purple-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center space-x-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 id="btn-back-to-archive-folders"
                 onClick={() => setSelectedMonthFolder(null)}

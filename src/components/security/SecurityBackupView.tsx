@@ -872,7 +872,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                 className="flex items-center space-x-1.5 px-4 py-2.5 bg-[#3E0F8D] hover:bg-[#28095E] text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
               >
                 <UserPlus className="w-4 h-4 text-[#E4DA72]" />
-                <span>+ Buat Akun Baru (BOAS / RUTH)</span>
+                <span>Buat Akun Baru (BOAS / RUTH)</span>
               </button>
             </div>
           </div>
@@ -1368,7 +1368,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     onClick={() => setNewUserData({ ...newUserData, password: generateRandomPassword() })}
                     className="text-[11px] text-[#3E0F8D] hover:underline font-bold"
                   >
-                    + Generate Password Aman
+                    Generate Password Aman
                   </button>
                 </div>
                 <div className="relative">
@@ -1495,7 +1495,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     onClick={() => setNewDirectPassword(generateRandomPassword())}
                     className="text-[11px] text-[#3E0F8D] hover:underline font-bold"
                   >
-                    + Generate Password Acak
+                    Generate Password Acak
                   </button>
                 </div>
                 <div className="relative">
@@ -1593,7 +1593,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     onClick={() => setResolveNewPassword(generateRandomPassword())}
                     className="text-[11px] text-[#3E0F8D] hover:underline font-bold"
                   >
-                    + Generate Acak
+                    Generate Acak
                   </button>
                 </div>
                 <input

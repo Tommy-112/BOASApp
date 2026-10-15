@@ -45,7 +45,7 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
       {/* Top Search & Filter Action Row */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
         {/* Search Bar Input */}
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
             id={searchId}
@@ -168,7 +168,7 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
           </div>
 
           {/* Filter Columns Grid */}
-          <div>{children}</div>
+          <div className="w-full max-w-full overflow-x-auto">{children}</div>
         </div>
       )}
     </div>

@@ -1333,11 +1333,11 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#EEEEEE] text-gray-900 flex flex-col font-sans">
+    <div className="min-h-screen bg-[#EEEEEE] text-gray-900 flex flex-col font-sans overflow-x-hidden w-full max-w-full relative">
       
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-4 z-50 animate-in slide-in-from-right duration-200">
+        <div className="fixed top-20 right-3 sm:right-4 left-3 sm:left-auto max-w-md z-50 animate-in slide-in-from-right duration-200">
           <div className={`flex items-center space-x-2 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold ${
             toastMessage.type === 'success'
               ? 'bg-emerald-800 text-white border-emerald-700'
@@ -1348,8 +1348,8 @@ export default function App() {
             ) : (
               <AlertCircle className="w-4 h-4 text-white" />
             )}
-            <span>{toastMessage.text}</span>
-            <button onClick={() => setToastMessage(null)} className="ml-2 hover:opacity-80">
+            <span className="break-words flex-1">{toastMessage.text}</span>
+            <button onClick={() => setToastMessage(null)} className="ml-2 hover:opacity-80 shrink-0">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1390,7 +1390,7 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 lg:px-8 py-3.5 sm:py-8 min-w-0 max-w-full overflow-x-hidden">
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-20">
             <div className="w-12 h-12 border-4 border-[#3E0F8D] border-t-[#E4DA72] rounded-full animate-spin mb-4" />

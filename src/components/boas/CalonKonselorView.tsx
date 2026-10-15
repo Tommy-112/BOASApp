@@ -253,12 +253,12 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-3 w-full sm:w-auto">
             {canEdit && (
               <button
                 id="btn-add-calon-konselor"
                 onClick={openAddModal}
-                className="flex items-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all"
+                className="flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all w-full sm:w-auto cursor-pointer"
               >
                 <UserPlus className="w-4 h-4 text-[#E4DA72]" />
                 <span>Input Data Calon Konselor</span>
@@ -322,13 +322,13 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
             className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
           >
             <div>
-              <div className="flex items-start justify-between">
-                <div className="flex items-start space-x-3">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start space-x-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] font-bold flex items-center justify-center text-sm shrink-0 border border-purple-200">
                     {c.kelamin === 'L' ? 'L' : 'P'}
                   </div>
-                  <div>
-                    <h3 className="font-bold text-gray-900 text-base leading-tight">
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-gray-900 text-base leading-tight truncate">
                       {maskPHI(c.nama, isMaskedPHI)}
                     </h3>
                     <p className="text-xs text-[#9564DD] font-semibold mt-0.5">{c.posisi}</p>
@@ -341,12 +341,12 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
                 </div>
 
                 {canEdit && (
-                  <div className="flex items-center space-x-1">
+                  <div className="flex items-center space-x-1 shrink-0 self-end sm:self-start">
                     <button
                       id={`edit-calon-${c.id}`}
                       onClick={() => openEditModal(c)}
                       title="Edit Data Calon Konselor"
-                      className="p-1.5 text-gray-500 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors"
+                      className="p-1.5 text-gray-500 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>

@@ -92,17 +92,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   const roleInfo = getRoleBadge(currentUser.role);
 
   return (
-    <header className="sticky top-0 z-40 bg-[#3E0F8D] text-white shadow-md border-b-2 border-[#9564DD]/40">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+    <header className="sticky top-0 z-40 bg-[#3E0F8D] text-white shadow-md border-b-2 border-[#9564DD]/40 w-full max-w-full overflow-hidden">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16 gap-2">
           
           {/* Brand & Mode Switcher */}
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
             {/* Hamburger Navigation Menu button */}
             <button
               id="hamburger-menu-toggle-btn"
               onClick={onToggleMobileMenu}
-              className="p-2 sm:px-3 sm:py-2 rounded-xl text-white hover:bg-[#9564DD]/40 bg-[#28095E]/80 border border-[#9564DD]/40 transition-all flex items-center space-x-2 cursor-pointer shadow-xs focus:ring-2 focus:ring-[#E4DA72]"
+              className="p-1.5 sm:px-3 sm:py-2 rounded-xl text-white hover:bg-[#9564DD]/40 bg-[#28095E]/80 border border-[#9564DD]/40 transition-all flex items-center space-x-1.5 sm:space-x-2 cursor-pointer shadow-xs focus:ring-2 focus:ring-[#E4DA72] shrink-0"
               aria-label="Toggle Navigation Menu"
               title="Buka Menu Navigasi"
             >
@@ -116,32 +116,32 @@ export const Navbar: React.FC<NavbarProps> = ({
               </span>
             </button>
 
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-md p-1 border border-purple-200 shrink-0">
+            <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-white flex items-center justify-center shadow-md p-1 border border-purple-200 shrink-0">
                 {appMode === 'BOAS' ? (
                   <img
                     src="/assets/boas-logo.jpeg"
                     alt="Logo BOAS Peduli Generasi"
-                    className="w-8 h-8 object-contain rounded-lg shrink-0"
+                    className="w-6 h-6 sm:w-8 sm:h-8 object-contain rounded-lg shrink-0"
                   />
                 ) : (
                   <img
                     src="/assets/ruth-logo.jpeg"
                     alt="Logo Yayasan Rumah Tumbuh Harapan Bandung"
-                    className="w-8 h-8 object-contain rounded-lg shrink-0"
+                    className="w-6 h-6 sm:w-8 sm:h-8 object-contain rounded-lg shrink-0"
                   />
                 )}
               </div>
-              <div>
-                <div className="flex items-center space-x-2">
-                  <span className="font-extrabold text-lg sm:text-xl tracking-tight text-white">
+              <div className="min-w-0">
+                <div className="flex items-center space-x-1.5 sm:space-x-2">
+                  <span className="font-extrabold text-base sm:text-xl tracking-tight text-white shrink-0">
                     {appMode === 'BOAS' ? 'BOAS' : 'RUTH'}
                   </span>
-                  <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-[#E4DA72] text-[#3E0F8D] uppercase tracking-wider">
+                  <span className="hidden sm:inline-block text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-[#E4DA72] text-[#3E0F8D] uppercase tracking-wider truncate">
                     {appMode === 'BOAS' ? 'Konseling' : 'Pengasuhan Bayi'}
                   </span>
                 </div>
-                <p className="text-[11px] text-purple-200 hidden sm:block font-medium">
+                <p className="text-[11px] text-purple-200 hidden md:block font-medium truncate">
                   {appMode === 'BOAS' ? 'BOAS Peduli Generasi' : 'Yayasan Rumah Tumbuh Harapan Bandung'}
                 </p>
               </div>
@@ -149,14 +149,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Right Action Bar - Sensor Eye Button & Clean Active Profile Badge */}
-          <div className="flex items-center space-x-2 sm:space-x-2.5">
+          <div className="flex items-center space-x-1.5 sm:space-x-2.5 shrink-0">
             <button
               id="toggle-sensor-data-btn"
               type="button"
               onClick={onToggleMaskPHI}
               title={isMaskedPHI ? 'Nonaktifkan Sensor Data (Tampilkan Informasi)' : 'Sensor Data (Sembunyikan Informasi Sensitif)'}
               aria-label="Toggle Sensor Data"
-              className={`p-2 sm:p-2.5 rounded-xl border transition-all flex items-center justify-center cursor-pointer shadow-xs ${
+              className={`p-1.5 sm:p-2.5 rounded-xl border transition-all flex items-center justify-center cursor-pointer shadow-xs ${
                 isMaskedPHI
                   ? 'bg-[#E4DA72] text-[#3E0F8D] border-[#E4DA72] ring-2 ring-[#E4DA72]/40'
                   : 'bg-[#28095E]/80 text-white hover:bg-[#9564DD]/40 border-[#9564DD]/40'
@@ -186,20 +186,20 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <div
               id="active-user-profile-badge"
-              className="flex items-center space-x-2.5 bg-[#28095E]/80 border border-[#9564DD]/40 rounded-xl px-3 py-1.5 text-left shadow-xs"
+              className="flex items-center space-x-2 bg-[#28095E]/80 border border-[#9564DD]/40 rounded-xl p-1 sm:px-3 sm:py-1.5 text-left shadow-xs"
             >
               {currentUser.avatar ? (
                 <img
                   src={currentUser.avatar}
                   alt={currentUser.name}
-                  className="w-7 h-7 rounded-full object-cover border border-[#E4DA72]"
+                  className="w-7 h-7 rounded-full object-cover border border-[#E4DA72] shrink-0"
                 />
               ) : (
                 <div className="w-7 h-7 rounded-full bg-gray-200 border border-gray-300 flex items-center justify-center shrink-0">
                   <User className="w-4 h-4 text-gray-500" />
                 </div>
               )}
-              <div className="hidden sm:block max-w-[170px] truncate">
+              <div className="hidden md:block max-w-[150px] truncate">
                 <div className="text-xs font-bold text-white truncate">{currentUser.name}</div>
                 <div className="text-[10px] text-purple-300 font-medium truncate">{roleInfo.label}</div>
               </div>
@@ -212,7 +212,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={onLogout}
                 title="Keluar / Logout"
                 aria-label="Logout"
-                className="p-2 sm:p-2.5 rounded-xl bg-[#28095E]/80 text-white hover:bg-rose-700 border border-[#9564DD]/40 transition-all flex items-center justify-center cursor-pointer shadow-xs"
+                className="p-1.5 sm:p-2.5 rounded-xl bg-[#28095E]/80 text-white hover:bg-rose-700 border border-[#9564DD]/40 transition-all flex items-center justify-center cursor-pointer shadow-xs"
               >
                 <LogOut className="w-4 h-4 sm:w-5 sm:h-5 text-purple-200" />
               </button>

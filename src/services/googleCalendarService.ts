@@ -66,7 +66,32 @@ export const signInWithGoogleCalendar = async (): Promise<{
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: any) {
     console.error('Google Calendar sign-in error:', error);
-    throw error;
+    let friendlyMessage = error.message || 'Gagal menghubungkan Google Calendar.';
+    
+    if (error.code === 'auth/popup-closed-by-user') {
+      friendlyMessage = 'Jendela login Google ditutup sebelum proses otorisasi selesai. Silakan coba kembali dan selesaikan izin di jendela pop-up.';
+    } else if (error.code === 'auth/popup-blocked') {
+      friendlyMessage = 'Jendela pop-up login Google diblokir oleh browser Anda. Harap izinkan pop-up pada peramban/browser untuk melanjutkan.';
+    } else if (error.code === 'auth/unauthorized-domain') {
+      friendlyMessage = 'Domain aplikasi belum terdaftar di daftar "Authorized Domains" Firebase Authentication Console.';
+    } else if (
+      error.code === 'auth/access-denied' ||
+      String(error.message).toLowerCase().includes('access_denied') ||
+      String(error.message).toLowerCase().includes('403') ||
+      String(error.message).toLowerCase().includes('restricted') ||
+      String(error.message).toLowerCase().includes('not verified')
+    ) {
+      friendlyMessage =
+        'Akses Ditolak Google (Error 403 / Akun Pribadi): Akun Google pribadi Anda belum terdaftar sebagai "Test User" di Google Cloud Console. Karena aplikasi ini menggunakan izin kalender (Google Calendar API) dalam mode pengujian (Testing), Google mewajibkan email Anda ditambahkan ke daftar "Test Users" pada menu OAuth Consent Screen di Google Cloud Console.';
+    }
+    
+    const enhancedError = new Error(friendlyMessage);
+    (enhancedError as any).originalError = error;
+    (enhancedError as any).isTestUserIssue = 
+      error.code === 'auth/access-denied' ||
+      String(error.message).toLowerCase().includes('access_denied') ||
+      String(error.message).toLowerCase().includes('403');
+    throw enhancedError;
   } finally {
     isSigningIn = false;
   }

@@ -138,7 +138,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
 
       <div className="fixed inset-y-0 left-0 max-w-full flex">
         <div 
-          className="w-screen max-w-md bg-white shadow-2xl flex flex-col transform transition-transform ease-in-out duration-300 animate-in slide-in-from-left"
+          className="w-full max-w-xs sm:max-w-md bg-white shadow-2xl flex flex-col transform transition-transform ease-in-out duration-300 animate-in slide-in-from-left"
           id="hamburger-navigation-panel"
         >
           

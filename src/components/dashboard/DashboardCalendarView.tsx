@@ -998,15 +998,15 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                 return (
                   <div className="border-t border-purple-100 p-3.5 sm:p-4 bg-gradient-to-b from-purple-50/50 to-white">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-purple-100">
-                      <div>
-                        <div className="flex items-center space-x-2">
-                          <span className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wide">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                          <span className="text-xs font-bold text-[#3E0F8D] uppercase tracking-wide shrink-0">
                             Jadwal Terpilih:
                           </span>
-                          <span className="text-sm font-extrabold text-gray-900">
+                          <span className="text-sm font-extrabold text-gray-900 break-words">
                             {selectedDateFormatted}
                           </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-[#3E0F8D]">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-[#3E0F8D] shrink-0">
                             {selectedDaySchedules.length} Sesi
                           </span>
                         </div>
@@ -1015,11 +1015,11 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                         </p>
                       </div>
 
-                      <div className="flex items-center space-x-2">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         <button
                           type="button"
                           onClick={() => openDayTimelineModal(selectedMobileDate)}
-                          className="px-3 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-[#3E0F8D] font-bold text-xs flex items-center space-x-1.5 transition-colors cursor-pointer"
+                          className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-[#3E0F8D] font-bold text-xs flex items-center space-x-1.5 transition-colors cursor-pointer"
                         >
                           <Clock className="w-3.5 h-3.5" />
                           <span>Garis Waktu 24 Jam</span>
@@ -1028,10 +1028,10 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                           <button
                             type="button"
                             onClick={() => openDayTimelineModal(selectedMobileDate)}
-                            className="px-3 py-1.5 rounded-lg bg-[#3E0F8D] hover:bg-[#5C16C5] text-white font-bold text-xs flex items-center space-x-1.5 shadow-2xs transition-colors cursor-pointer"
+                            className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#3E0F8D] hover:bg-[#5C16C5] text-white font-bold text-xs flex items-center space-x-1.5 shadow-2xs transition-colors cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            <span>+ Jadwalkan Klien</span>
+                            <span>Jadwalkan Klien</span>
                           </button>
                         )}
                       </div>
@@ -1040,17 +1040,17 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                     {/* Schedule List for the Selected Day */}
                     <div className="pt-3">
                       {selectedDaySchedules.length === 0 ? (
-                        <div className="py-5 text-center text-gray-400 bg-white rounded-xl border border-dashed border-gray-200">
+                        <div className="py-5 px-3 text-center text-gray-400 bg-white rounded-xl border border-dashed border-gray-200">
                           <CalendarCheck className="w-7 h-7 mx-auto text-gray-300 mb-1" />
                           <p className="text-xs font-medium">Tidak ada jadwal konseling pada tanggal ini.</p>
                           {isAdmin && (
                             <button
                               type="button"
                               onClick={() => openDayTimelineModal(selectedMobileDate)}
-                              className="mt-2 inline-flex items-center space-x-1 text-xs text-[#3E0F8D] font-bold hover:underline cursor-pointer"
+                              className="mt-2 inline-flex items-center space-x-1.5 text-xs text-[#3E0F8D] font-bold hover:underline cursor-pointer"
                             >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Klik untuk menjadwalkan sesi konseling</span>
+                              <Clock className="w-3.5 h-3.5 text-[#3E0F8D]" />
+                              <span>Buka Garis Waktu untuk Menjadwalkan Sesi</span>
                             </button>
                           )}
                         </div>
@@ -1628,7 +1628,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                             onClick={() => onNavigateToTab('jadwal-pengasuh')}
                             className="px-2.5 py-1 bg-purple-100 hover:bg-purple-200 text-[#3E0F8D] font-bold text-[11px] rounded-lg transition-colors shrink-0 cursor-pointer"
                           >
-                            + Jadwalkan
+                            Jadwalkan
                           </button>
                         )}
                       </div>
@@ -1723,14 +1723,11 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
             </div>
           </div>
 
-          {/* ========================================================================= */}
-          {/* FLOATING BOTTOM-RIGHT CORNER BOX: UNASSIGNED PENGASUH & BAYI LIST          */}
-          {/* ========================================================================= */}
           <div
             id="ruth-floating-corner-box"
-            className={`fixed bottom-4 right-4 z-40 transition-all duration-300 ease-in-out ${
+            className={`fixed bottom-3 right-3 left-3 sm:left-auto sm:bottom-4 sm:right-4 z-40 transition-all duration-300 ease-in-out ${
               isRosterDrawerOpen
-                ? 'w-[94vw] sm:w-[410px] bg-white rounded-2xl shadow-2xl border-2 border-[#9564DD] overflow-hidden'
+                ? 'w-auto sm:w-[410px] max-w-full bg-white rounded-2xl shadow-2xl border-2 border-[#9564DD] overflow-hidden'
                 : 'w-auto'
             }`}
           >
@@ -1867,7 +1864,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                                 onClick={() => onNavigateToTab('jadwal-pengasuh')}
                                 className="px-2 py-1 bg-[#3E0F8D] hover:bg-[#5C16C5] text-white font-bold text-[10px] rounded-lg transition-colors shrink-0 cursor-pointer"
                               >
-                                + Jadwalkan
+                                Jadwalkan
                               </button>
                             )}
                           </div>
@@ -2094,7 +2091,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                           <div className="flex-1 h-full border-l border-gray-200 pl-2 flex items-center">
                             {isAdmin && slot.index === minSelected && (
                               <span className="text-[10px] font-extrabold text-[#3E0F8D] bg-white/95 px-2 py-0.5 rounded shadow-2xs border border-purple-300">
-                                + Jadwal Baru: {quickForm.startTime} - {quickForm.endTime}
+                                Jadwal Baru: {quickForm.startTime} - {quickForm.endTime}
                               </span>
                             )}
                           </div>
@@ -2385,7 +2382,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                           disabled={isSubmittingQuickSchedule}
                           className="px-4 py-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white rounded-xl font-bold shadow-sm transition-all disabled:opacity-50 cursor-pointer"
                         >
-                          {isSubmittingQuickSchedule ? 'Menyimpan...' : '+ Simpan ke Jadwal'}
+                          {isSubmittingQuickSchedule ? 'Menyimpan...' : 'Simpan ke Jadwal'}
                         </button>
                       )}
                     </div>
@@ -2803,6 +2800,24 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                         : 'Masuk dengan Google (Minta Izin Kalender)'}
                     </span>
                   </button>
+                </div>
+
+                {/* Helpful Note for Personal Google Accounts (@gmail.com) & Error Troubleshooting */}
+                <div className="mt-3 p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-left text-xs text-amber-900 space-y-1.5">
+                  <div className="flex items-center space-x-1.5 font-bold text-amber-950">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Catatan Penting Akun Pribadi (@gmail.com):</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800 leading-relaxed">
+                    Jika muncul pesan <strong>"Error 403: access_denied"</strong> atau <em>"Aplikasi ini belum diverifikasi"</em> saat login dengan akun pribadi, hal itu karena aplikasi Google Cloud masih berstatus <strong>"Testing"</strong>.
+                  </p>
+                  <div className="text-[11px] text-amber-900 bg-amber-100/70 p-2 rounded-lg space-y-1 font-medium">
+                    <p className="font-bold">Langkah Solusi Admin:</p>
+                    <p>1. Buka <strong>Google Cloud Console</strong> &rarr; <em>APIs & Services</em> &rarr; <em>OAuth consent screen</em>.</p>
+                    <p>2. Pada bagian <strong>Test Users</strong>, klik <strong>+ ADD USERS</strong>.</p>
+                    <p>3. Masukkan email pribadi pengguna (misal: <code>nama@gmail.com</code>), lalu klik <strong>Save</strong>.</p>
+                    <p>4. Setelah disimpan, akun pribadi tersebut langsung dapat login & menyinkronkan Google Calendar!</p>
+                  </div>
                 </div>
 
                 <p className="text-[10px] text-gray-400">

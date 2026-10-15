@@ -376,12 +376,12 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-3 shrink-0">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto shrink-0">
             <button
               id="btn-sync-gform"
               onClick={handleSyncGForm}
               disabled={isSyncing}
-              className="flex items-center space-x-2 bg-[#E4DA72] hover:bg-[#d8ce60] text-[#3E0F8D] font-extrabold px-5 py-2.5 rounded-xl shadow-md transition-all disabled:opacity-50 cursor-pointer"
+              className="flex items-center justify-center space-x-2 bg-[#E4DA72] hover:bg-[#d8ce60] text-[#3E0F8D] font-extrabold px-5 py-2.5 rounded-xl shadow-md transition-all disabled:opacity-50 cursor-pointer w-full sm:w-auto"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
               <span>{isSyncing ? 'Menarik Data GForm...' : 'Tarik Data GForm'}</span>
@@ -391,10 +391,10 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
               <button
                 id="btn-add-daftar-klien"
                 onClick={openAddModal}
-                className="flex items-center space-x-2 bg-white/10 hover:bg-white/20 text-white border border-white/30 font-semibold px-4 py-2.5 rounded-xl text-sm transition-all cursor-pointer"
+                className="flex items-center justify-center space-x-2 bg-white/10 hover:bg-white/20 text-white border border-white/30 font-semibold px-4 py-2.5 rounded-xl text-sm transition-all cursor-pointer w-full sm:w-auto"
               >
                 <Plus className="w-4 h-4" />
-                <span>+ Input Formulir Baru</span>
+                <span>Input Formulir Baru</span>
               </button>
             )}
           </div>
@@ -549,7 +549,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-2 shrink-0 self-end md:self-center">
+                <div className="flex flex-wrap items-center gap-2 self-start md:self-center mt-2 md:mt-0">
                   {onScheduleClient && (
                     <button
                       id={`btn-jadwalkan-klien-${d.id}`}
@@ -577,7 +577,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                         id={`edit-daftar-${d.id}`}
                         onClick={() => openEditModal(d)}
                         title="Edit Data Pendaftaran"
-                        className="p-1.5 text-gray-500 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors"
+                        className="p-1.5 text-gray-500 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
                       >
                         <Edit3 className="w-4 h-4" />
                       </button>
@@ -610,7 +610,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                     </span>
                   </div>
                 ) : (
-                  <div className="flex items-center space-x-4">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="flex items-center space-x-1">
                       <Calendar className="w-3.5 h-3.5 text-gray-400" />
                       <span>Timestamp: {d.timestamp}</span>

@@ -153,15 +153,15 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-3 w-full sm:w-auto">
             {canEdit && (
               <button
                 id="btn-add-daftar-konselor"
                 onClick={openAddModal}
-                className="flex items-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all"
+                className="flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all w-full sm:w-auto cursor-pointer"
               >
                 <UserPlus className="w-4 h-4 text-[#E4DA72]" />
-                <span>+ Tambah Konselor</span>
+                <span>Tambah Konselor</span>
               </button>
             )}
           </div>
@@ -287,13 +287,13 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
                   <span className="truncate">{maskEmail(c.email, isMaskedPHI)}</span>
                 </div>
                 {c.alamat && (
-                  <div className="flex items-center space-x-2 col-span-2">
+                  <div className="flex items-center space-x-2 sm:col-span-2">
                     <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                     <span className="truncate">{maskPHI(c.alamat, isMaskedPHI)}</span>
                   </div>
                 )}
                 {c.keahlian_spesialisasi && (
-                  <div className="flex items-center space-x-2 col-span-2 bg-purple-50/60 p-2 rounded-lg border border-purple-100">
+                  <div className="flex items-center space-x-2 sm:col-span-2 bg-purple-50/60 p-2 rounded-lg border border-purple-100">
                     <Briefcase className="w-3.5 h-3.5 text-[#3E0F8D] shrink-0" />
                     <span className="text-[#3E0F8D] font-medium truncate">
                       Keahlian: {c.keahlian_spesialisasi}
@@ -310,7 +310,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
             <UserCheck className="w-12 h-12 text-gray-300 mx-auto mb-3" />
             <p className="text-gray-500 font-semibold">Belum ada data konselor resmi</p>
             <p className="text-xs text-gray-400 mt-1">
-              Data konselor akan otomatis bertambah ketika Calon Konselor diset "Lolos Seleksi", atau klik "+ Tambah Konselor"
+              Data konselor akan otomatis bertambah ketika Calon Konselor diset "Lolos Seleksi", atau klik "Tambah Konselor"
             </p>
           </div>
         )}

@@ -192,12 +192,12 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-3 w-full sm:w-auto">
             {canEdit && (
               <button
                 id="btn-add-pengasuh"
                 onClick={openAddModal}
-                className="flex items-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all"
+                className="flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all w-full sm:w-auto cursor-pointer"
               >
                 <Plus className="w-4 h-4 text-[#E4DA72]" />
                 <span>Masukan Data Pengasuh</span>
@@ -275,13 +275,13 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
             className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
           >
             <div>
-              <div className="flex items-start justify-between">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] font-extrabold flex items-center justify-center text-sm border border-purple-200">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-center space-x-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] font-extrabold flex items-center justify-center text-sm border border-purple-200 shrink-0">
                     {p.nama.charAt(0)}
                   </div>
-                  <div>
-                    <h3 className="font-bold text-gray-900 text-sm sm:text-base leading-tight">
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-gray-900 text-sm sm:text-base leading-tight truncate">
                       {maskPHI(p.nama, isMaskedPHI)}
                     </h3>
                     <div className="flex flex-wrap items-center gap-1.5 mt-1">
@@ -307,7 +307,7 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
                 </div>
 
                 {canEdit && (
-                  <div className="flex items-center space-x-1">
+                  <div className="flex items-center space-x-1 shrink-0 self-end sm:self-start">
                     <button
                       id={`edit-pengasuh-${p.id}`}
                       onClick={() => openEditModal(p)}

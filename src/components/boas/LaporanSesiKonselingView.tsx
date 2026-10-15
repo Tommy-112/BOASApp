@@ -480,13 +480,13 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
             </p>
           </div>
 
-          <div className="flex items-center space-x-2 sm:space-x-3">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
             {selectedFolder && isSessionFinished && (
               <button
                 id="btn-header-export-logbook-pdf"
                 onClick={handleExportPdf}
                 disabled={isExportingPdf}
-                className="flex items-center space-x-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-sm transition-all border border-emerald-500 cursor-pointer animate-in zoom-in-95"
+                className="flex items-center justify-center space-x-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-sm transition-all border border-emerald-500 cursor-pointer animate-in zoom-in-95 w-full sm:w-auto"
                 title="Download Logbook Sesi Selesai sebagai PDF"
               >
                 <FileDown className="w-4 h-4 text-[#E4DA72]" />
@@ -495,7 +495,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
             )}
 
             {canEdit && (
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
                 {!selectedFolder && (
                   <button
                     id="btn-add-folder-klien"
@@ -505,19 +505,19 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                       }
                       setIsFolderModalOpen(true);
                     }}
-                    className="flex items-center space-x-2 bg-purple-50 hover:bg-purple-100 text-[#3E0F8D] border border-purple-200 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer"
+                    className="flex items-center justify-center space-x-2 bg-purple-50 hover:bg-purple-100 text-[#3E0F8D] border border-purple-200 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer w-full sm:w-auto"
                   >
                     <FolderPlus className="w-4 h-4 text-[#3E0F8D]" />
-                    <span>+ Tambah Folder Klien</span>
+                    <span>Tambah Folder Klien</span>
                   </button>
                 )}
                 <button
                   id="btn-add-sesi-log"
                   onClick={openAddLogModal}
-                  className="flex items-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer"
+                  className="flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer w-full sm:w-auto"
                 >
                   <Plus className="w-4 h-4 text-[#E4DA72]" />
-                  <span>+ Catat Sesi Konseling Baru</span>
+                  <span>Catat Sesi Konseling Baru</span>
                 </button>
               </div>
             )}
@@ -703,7 +703,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                     className="mt-4 inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-[#3E0F8D] text-white text-xs font-bold hover:bg-[#5C16C5]"
                   >
                     <FolderPlus className="w-4 h-4 text-[#E4DA72]" />
-                    <span>+ Buat Folder Klien Pertama</span>
+                    <span>Buat Folder Klien Pertama</span>
                   </button>
                 )}
               </div>
@@ -762,7 +762,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                   className="inline-flex items-center space-x-2 bg-[#3E0F8D] text-white px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-[#5C16C5] shadow-xs shrink-0 cursor-pointer"
                 >
                   <Plus className="w-4 h-4 text-[#E4DA72]" />
-                  <span>+ Catat Sesi Konseling</span>
+                  <span>Catat Sesi Konseling</span>
                 </button>
               )}
             </div>
@@ -953,7 +953,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                 <FileText className="w-10 h-10 text-gray-300 mx-auto mb-2" />
                 <p className="text-gray-500 font-semibold text-sm">Belum ada catatan sesi di folder ini</p>
                 <p className="text-xs text-gray-400 mt-1">
-                  Klik "+ Catat Sesi Konseling" di atas untuk menambahkan catatan logbook pertama klien ini.
+                  Klik "Catat Sesi Konseling" di atas untuk menambahkan catatan logbook pertama klien ini.
                 </p>
               </div>
             )}

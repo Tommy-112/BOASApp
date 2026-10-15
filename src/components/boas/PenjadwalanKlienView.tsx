@@ -610,15 +610,15 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-3 w-full sm:w-auto">
             {canEdit && (
               <button
                 id="btn-add-klien"
                 onClick={openAddModal}
-                className="flex items-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all cursor-pointer"
+                className="flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all cursor-pointer w-full sm:w-auto"
               >
                 <Plus className="w-4 h-4 text-[#E4DA72]" />
-                <span>+ Jadwalkan Klien Baru</span>
+                <span>Jadwalkan Klien Baru</span>
               </button>
             )}
           </div>
@@ -782,8 +782,8 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
           >
             <div>
               {/* Schedule Date & Session Time Banner */}
-              <div className="flex items-center justify-between pb-3 mb-3 border-b border-gray-100">
-                <div className="flex items-center space-x-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-gray-100">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <div className="flex items-center space-x-1 bg-purple-50 text-[#3E0F8D] font-bold px-2.5 py-1 rounded-lg border border-purple-200">
                     <Calendar className="w-3.5 h-3.5 text-[#3E0F8D]" />
                     <span>{formatDate(item.tanggal_jadwal || item.tgl_masuk)}</span>
@@ -794,7 +794,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-1.5">
+                <div className="flex items-center space-x-1.5 shrink-0">
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getSesiBadge(item.status_sesi)}`}>
                     {item.status_sesi || 'Menunggu Sesi'}
                   </span>
@@ -802,14 +802,14 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
               </div>
 
               {/* Client & Counselor Header Info */}
-              <div className="flex items-start justify-between">
-                <div className="flex items-start space-x-3">
+              <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
+                <div className="flex items-start space-x-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] font-bold flex items-center justify-center text-sm shrink-0 border border-purple-200">
                     {item.kelamin === 'L' ? 'L' : 'P'}
                   </div>
-                  <div>
-                    <div className="flex items-center space-x-2">
-                      <h3 className="font-bold text-gray-900 text-base leading-tight">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h3 className="font-bold text-gray-900 text-base leading-tight break-words">
                         {maskPHI(item.nama, isMaskedPHI)}
                       </h3>
                       <span
@@ -824,7 +824,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                     </div>
 
                     {/* Head of Klien (P. Jawab Konselor) */}
-                    <div className="mt-1.5 flex items-center space-x-1.5">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-lg bg-[#3E0F8D] text-white flex items-center space-x-1 shadow-2xs">
                         <HeartHandshake className="w-3 h-3 text-[#E4DA72]" />
                         <span>P. Jawab: {item.pj_konselor || 'Belum Ditugaskan'}</span>
@@ -837,7 +837,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center space-x-1">
+                <div className="flex items-center space-x-1 self-end sm:self-start shrink-0">
                   <button
                     id={`view-klien-${item.id}`}
                     onClick={() => setDetailPenjadwalanModal(item)}

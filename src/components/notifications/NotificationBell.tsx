@@ -261,7 +261,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         <div
           ref={dropdownRef}
           id="navbar-notification-dropdown"
-          className="absolute right-0 sm:-right-8 mt-2.5 w-[340px] sm:w-[420px] max-w-[calc(100vw-1.5rem)] bg-white rounded-2xl shadow-2xl border border-gray-200 text-gray-900 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2.5 sm:w-[420px] max-w-sm sm:max-w-none bg-white rounded-2xl shadow-2xl border border-gray-200 text-gray-900 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         >
           {/* Header */}
           <div className="p-4 bg-gradient-to-r from-[#3E0F8D] to-[#5C16C5] text-white flex items-center justify-between">
