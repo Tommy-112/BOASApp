@@ -327,7 +327,8 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
       return sName === pName;
     });
     const workDaysCount = workCheck.workDaysCount;
-    const isMaxedOut = workCheck.isMaxDaysReached; // >= 5 work days
+    const trackerLevel = workCheck.trackerLevel; // 'green' | 'yellow' | 'red'
+    const isMaxedOut = workCheck.trackerLevel === 'red';
     const isUnassigned = workDaysCount === 0;
     const remainingDays = workCheck.remainingDays;
     const shiftCount = assignedShifts.length;
@@ -347,6 +348,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
       pengasuh,
       workCheck,
       workDaysCount,
+      trackerLevel,
       remainingDays,
       shiftCount,
       isMaxedOut,
@@ -1876,25 +1878,27 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                   {rosterDrawerTab === 'pengasuh' && (
                     <div className="space-y-2">
                       <div className="p-2 bg-purple-50 rounded-lg border border-purple-100 text-[11px] text-purple-900 leading-snug">
-                        <strong>Aturan Yayasan:</strong> Maksimal 5 hari kerja ngasuh per minggu untuk setiap pengasuh (wajib 2 hari libur).
+                        <strong>Pelacak Shift Pengasuh:</strong> 🟢 Hijau (≤ 5 hari), 🟡 Kuning (6 hari jika ingin clock in 6 hari), 🔴 Merah (7 hari).
                       </div>
 
-                      {pengasuhWeeklyAudit.map(({ pengasuh, workDaysCount, remainingDays, isMaxedOut, isUnassigned, isTrained, totalHours }) => (
+                      {pengasuhWeeklyAudit.map(({ pengasuh, workDaysCount, remainingDays, trackerLevel, isUnassigned, isTrained, totalHours }) => (
                         <div
                           key={pengasuh.id}
                           className={`p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 ${
-                            isMaxedOut
+                            trackerLevel === 'red'
                               ? 'bg-rose-50/70 border-rose-300'
-                              : isUnassigned
+                              : trackerLevel === 'yellow'
                               ? 'bg-amber-50/80 border-amber-300 shadow-2xs'
-                              : 'bg-white border-purple-100 shadow-2xs'
+                              : isUnassigned
+                              ? 'bg-gray-50 border-gray-200'
+                              : 'bg-emerald-50/40 border-emerald-200 shadow-2xs'
                           }`}
                         >
                           <div className="min-w-0">
                             <div className="flex items-center space-x-1.5">
                               <span
                                 className={`font-extrabold truncate ${
-                                  isMaxedOut ? 'text-rose-900' : 'text-gray-900'
+                                  trackerLevel === 'red' ? 'text-rose-900' : 'text-gray-900'
                                 }`}
                               >
                                 {maskPHI(pengasuh.nama, isMaskedPHI)}
@@ -1914,23 +1918,27 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                                 {isTrained ? 'Telah Ditraining' : 'Belum Training'}
                               </span>
                               <span className="text-[10px] text-gray-500 font-medium">
-                                · <strong className="text-gray-800">{workDaysCount}/5 Hari Kerja</strong> ({workDaysCount}/5 days) · <strong className="text-[#3E0F8D]">{totalHours} Jam</strong>
+                                · <strong className="text-gray-800">{workDaysCount} Hari Kerja</strong> · <strong className="text-[#3E0F8D]">{totalHours} Jam</strong>
                               </span>
                             </div>
                           </div>
 
                           <div className="shrink-0 text-right">
-                            {isMaxedOut ? (
+                            {trackerLevel === 'red' ? (
                               <span className="text-[9px] font-black bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded border border-rose-300">
-                                5/5 Hari (Maksimal)
+                                🔴 7 Hari (Merah • Penuh)
+                              </span>
+                            ) : trackerLevel === 'yellow' ? (
+                              <span className="text-[9px] font-black bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded border border-amber-300">
+                                🟡 6 Hari (Kuning • Ekstra)
                               </span>
                             ) : isUnassigned ? (
-                              <span className="text-[9px] font-black bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded border border-amber-300">
-                                0/5 Hari (Belum Ditugaskan)
+                              <span className="text-[9px] font-medium bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200">
+                                0 Hari (Belum Ditugaskan)
                               </span>
                             ) : (
                               <span className="text-[9px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded border border-emerald-300">
-                                {workDaysCount}/5 Hari · Sisa {remainingDays}
+                                🟢 {workDaysCount} Hari (Hijau)
                               </span>
                             )}
                           </div>

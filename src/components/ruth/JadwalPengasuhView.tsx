@@ -176,9 +176,7 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
 
   const selectedDayCoverage = dailyCoverage[selectedDayIndex] || dailyCoverage[0];
 
-  // Caregiver weekly work days quota analysis:
-  // Rule: not per shift but per day work; if they have taken 5 days of ngasuh work they cannot be scheduled for the other 2 days
-  const MAX_WORK_DAYS = 5;
+  // Caregiver weekly work days tracker (Counter instead of limiter: Green <= 5, Yellow = 6, Red = 7)
   const caregiverWorkStats = useMemo(() => {
     return (pengasuhList || []).map((caregiver) => {
       const workCheck = computeCaregiverWeeklyWorkDays(
@@ -186,34 +184,28 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
         weekStartStr,
         data || []
       );
-      const isAvailable = workCheck.workDaysCount < MAX_WORK_DAYS;
       const isTrained = caregiver.is_trained !== false && caregiver.training_status !== 'Belum Ditraining';
       const hoursSummary = computePengasuhHoursSummary(caregiver, data || []);
-
-      // Check whether this caregiver can work on the current inspection day
-      const canWorkOnInspectionDay =
-        workCheck.workDates.includes(currentInspectionDay.dateStr) ||
-        workCheck.workDaysCount < MAX_WORK_DAYS;
 
       return {
         caregiver,
         workCheck,
         workDaysCount: workCheck.workDaysCount,
+        trackerLevel: workCheck.trackerLevel,
+        statusLabel: workCheck.statusLabel,
         remainingDays: workCheck.remainingDays,
-        isAvailable,
         isTrained,
-        maxReached: workCheck.isMaxDaysReached,
-        canWorkOnInspectionDay,
         totalHours: hoursSummary.totalHours,
         scheduledHours: hoursSummary.scheduledHours,
         workDates: workCheck.workDates,
         offDates: workCheck.offDates,
       };
     });
-  }, [pengasuhList, data, weekStartStr, currentInspectionDay.dateStr]);
+  }, [pengasuhList, data, weekStartStr]);
 
-  const availableCaregivers = caregiverWorkStats.filter((c) => c.isAvailable);
-  const maxedCaregivers = caregiverWorkStats.filter((c) => c.maxReached);
+  const greenCaregivers = caregiverWorkStats.filter((c) => c.trackerLevel === 'green');
+  const yellowCaregivers = caregiverWorkStats.filter((c) => c.trackerLevel === 'yellow');
+  const redCaregivers = caregiverWorkStats.filter((c) => c.trackerLevel === 'red');
 
   // Shifts on the currently selected form date (excluding the shift being edited)
   const dayShiftsOnFormDate = useMemo(() => {
@@ -279,11 +271,6 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
     setFormError(null);
     if (!formData.nama_pengasuh.trim()) {
       setFormError('Harap pilih nama pengasuh bertugas.');
-      return;
-    }
-
-    if (isForbiddenWorkDay) {
-      setFormError(modalWorkDaysCheck?.validationReason || 'Pengasuh telah mencapai batas maksimal 5 hari kerja mengasuh minggu ini dan wajib libur 2 hari.');
       return;
     }
 
@@ -380,8 +367,7 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
     );
   }, [selectedPengasuhObj, formData.nama_pengasuh, data, editingItem]);
 
-  // Modal validation for caregiver weekly 5-day work limit
-  // "if they have taken 5 days of ngasuh work they cannot be scheduled for the other 2 days"
+  // Modal tracker for caregiver weekly shifts (Green <= 5, Yellow = 6, Red = 7)
   const modalWorkDaysCheck = useMemo(() => {
     if (!formData.nama_pengasuh || !formData.tanggal) return null;
     return computeCaregiverWeeklyWorkDays(
@@ -391,13 +377,6 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
       editingItem?.id
     );
   }, [formData.nama_pengasuh, formData.tanggal, data, editingItem]);
-
-  const isForbiddenWorkDay = Boolean(
-    modalWorkDaysCheck &&
-    formData.status !== 'Cuti' &&
-    formData.status !== 'Izin' &&
-    !modalWorkDaysCheck.canScheduleOnTargetDate
-  );
 
   return (
     <div className="space-y-6">
@@ -411,18 +390,18 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <span className="px-2.5 py-0.5 rounded-md bg-[#E4DA72] text-[#3E0F8D] text-xs font-black uppercase tracking-wide">
-                  SOP Operasional RUTH
+                  Pelacak Shift RUTH
                 </span>
                 <span className="text-xs bg-white/20 px-2 py-0.5 rounded-md backdrop-blur-xs font-mono">
-                  Batas Kerja: Maks. 5 Hari / Minggu
+                  🟢 ≤5 Hari • 🟡 6 Hari • 🔴 7 Hari
                 </span>
               </div>
               <h2 className="text-lg sm:text-xl font-black mt-1.5 flex items-center space-x-2">
                 <CalendarClock className="w-5 h-5 text-[#E4DA72]" />
-                <span>Monitoring Penjadwalan Mingguan & Kesiapan Pengasuh</span>
+                <span>Monitoring Penjadwalan Mingguan & Pelacak Shift Pengasuh</span>
               </h2>
               <p className="text-xs text-purple-100 mt-1 max-w-2xl leading-relaxed">
-                Pemeriksaan harian bayi belum terhandle, kekurangan pengasuh (1 pengasuh : 3 bayi), dan aturan hari kerja pengasuh (maksimal 5 hari kerja ngasuh per minggu, wajib 2 hari libur).
+                Pelacak rotasi kerja pengasuh berbasis counter: Hijau (≤ 5 hari), Kuning (6 hari - shift ekstra jika pengasuh bersedia), Merah (7 hari berturut-turut).
               </p>
             </div>
 
@@ -486,14 +465,19 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
             </div>
 
             <div className="bg-white/10 backdrop-blur-xs p-3 rounded-xl border border-white/10">
-              <div className="text-[11px] text-purple-200 font-medium">Pengasuh Siap Tugas (&lt; 5 Hari Kerja):</div>
-              <div className="flex items-baseline space-x-2 mt-0.5">
-                <span className="text-xl font-black text-white">
-                  {availableCaregivers.length} Pengasuh
+              <div className="text-[11px] text-purple-200 font-medium">Pelacak Hari Kerja Pengasuh:</div>
+              <div className="flex items-center space-x-2 mt-1 flex-wrap gap-1">
+                <span className="text-xs font-extrabold px-2 py-0.5 rounded bg-emerald-500/30 text-emerald-200 border border-emerald-400/30">
+                  🟢 {greenCaregivers.length} Normal (≤5 Hari)
                 </span>
-                <span className="text-[11px] text-purple-200">
-                  ({maxedCaregivers.length} batas 5 hari / wajib libur)
+                <span className="text-xs font-extrabold px-2 py-0.5 rounded bg-amber-500/30 text-amber-200 border border-amber-400/30">
+                  🟡 {yellowCaregivers.length} 6 Hari
                 </span>
+                {redCaregivers.length > 0 && (
+                  <span className="text-xs font-extrabold px-2 py-0.5 rounded bg-rose-500/30 text-rose-200 border border-rose-400/30">
+                    🔴 {redCaregivers.length} 7 Hari
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -675,25 +659,27 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
               <div className="flex items-center justify-between mb-1">
                 <h3 className="font-extrabold text-[#3E0F8D] text-xs flex items-center space-x-1.5 uppercase tracking-wide">
                   <Users className="w-4 h-4 text-[#3E0F8D]" />
-                  <span>Kesiapan Hari Kerja Pengasuh Minggu Ini</span>
+                  <span>Pelacak Hari Kerja Pengasuh Minggu Ini</span>
                 </h3>
                 <span className="text-[10px] font-bold px-2 py-0.5 bg-[#3E0F8D] text-[#E4DA72] rounded-full">
-                  Maks. 5 Hari / Minggu
+                  Pelacak Rotasi Shift
                 </span>
               </div>
               <p className="text-[11px] text-gray-600 leading-relaxed">
-                Aturan kerja: jika pengasuh sudah mengambil 5 hari kerja ngasuh, mereka wajib libur 2 hari dan tidak dapat dijadwalkan pada 2 hari lainnya.
+                Pelacak rotasi kerja pengasuh (counter): status tetap <strong>Hijau</strong> jika ≤ 5 hari, <strong>Kuning</strong> bila 6 hari (jika pengasuh ingin clock in 6 hari), dan <strong>Merah</strong> saat 7 hari.
               </p>
 
               {/* List of Caregivers with Work Day Status */}
               <div className="mt-3 space-y-2">
-                {caregiverWorkStats.map(({ caregiver, workDaysCount, remainingDays, maxReached, canWorkOnInspectionDay, isTrained, totalHours, workDates, offDates }) => (
+                {caregiverWorkStats.map(({ caregiver, workDaysCount, remainingDays, trackerLevel, isTrained, totalHours, workDates, offDates }) => (
                   <div
                     key={caregiver.id}
                     className={`p-3 rounded-xl border transition-all ${
-                      maxReached
-                        ? 'bg-rose-50/60 border-rose-300'
-                        : 'bg-white border-purple-200 shadow-xs hover:border-[#9564DD]'
+                      trackerLevel === 'red'
+                        ? 'bg-rose-50/70 border-rose-300 shadow-xs'
+                        : trackerLevel === 'yellow'
+                        ? 'bg-amber-50/70 border-amber-300 shadow-xs'
+                        : 'bg-emerald-50/30 border-emerald-200/80 shadow-xs hover:border-emerald-300'
                     }`}
                   >
                     <div className="flex items-start justify-between">
@@ -708,13 +694,17 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                          {maxReached ? (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300">
-                              5/5 Hari Kerja (Batas Maksimal • Wajib 2 Hari Libur)
+                          {trackerLevel === 'red' ? (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300">
+                              🔴 7 Hari Kerja (Merah • Penuh 7 Hari)
+                            </span>
+                          ) : trackerLevel === 'yellow' ? (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                              🟡 6 Hari Kerja (Kuning • Shift Ekstra 6 Hari)
                             </span>
                           ) : (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-[#3E0F8D] border border-purple-200 font-bold">
-                              {workDaysCount}/5 Hari Kerja ({remainingDays} Hari Sisa)
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              🟢 {workDaysCount} Hari Kerja (Hijau • Normal Aman)
                             </span>
                           )}
 
@@ -733,13 +723,17 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
 
                         {/* Off Days / Work Days Detail */}
                         <div className="mt-1.5 text-[10px]">
-                          {maxReached ? (
+                          {trackerLevel === 'red' ? (
                             <span className="text-rose-700 font-semibold">
-                              Wajib Libur 2 Hari: {offDates.map(o => o.dayName).join(', ')}
+                              Bertugas penuh 7 hari minggu ini tanpa hari libur.
+                            </span>
+                          ) : trackerLevel === 'yellow' ? (
+                            <span className="text-amber-800 font-semibold">
+                              Clock in 6 hari (Libur: {offDates.map(o => o.dayName).join(', ') || '-'})
                             </span>
                           ) : (
                             <span className="text-gray-500">
-                              Hari Libur Tersisa: {offDates.map(o => o.dayName).join(', ')}
+                              Hari Libur Tersisa: {offDates.map(o => o.dayName).join(', ')} ({offDates.length} hari)
                             </span>
                           )}
                         </div>
@@ -747,44 +741,47 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
 
                       {canEdit && (
                         <div className="shrink-0">
-                          {canWorkOnInspectionDay ? (
-                            <button
-                              type="button"
-                              onClick={() => openAddModal(selectedDayCoverage.dateStr, caregiver.nama)}
-                              className="px-2.5 py-1 bg-purple-100 hover:bg-[#3E0F8D] hover:text-white text-[#3E0F8D] rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer shadow-xs"
-                            >
-                              + Tugaskan
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              title={`Pengasuh telah 5 hari kerja minggu ini. Wajib libur pada hari ${currentInspectionDay.dayName}.`}
-                              className="px-2 py-1 rounded-lg bg-gray-200 text-gray-500 text-[10px] font-bold shrink-0 cursor-not-allowed border border-gray-300"
-                            >
-                              Wajib Libur
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => openAddModal(selectedDayCoverage.dateStr, caregiver.nama)}
+                            className="px-2.5 py-1 bg-purple-100 hover:bg-[#3E0F8D] hover:text-white text-[#3E0F8D] rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer shadow-xs"
+                          >
+                            + Tugaskan
+                          </button>
                         </div>
                       )}
                     </div>
 
-                    {/* Work Days Progress Bar */}
+                    {/* Work Days Progress Bar (7-Day Counter) */}
                     <div className="mt-2 pt-2 border-t border-gray-100">
                       <div className="flex items-center justify-between text-[10px] text-gray-600 mb-1">
                         <span>
-                          Hari Kerja Minggu Ini: <strong>{workDaysCount}</strong> / {MAX_WORK_DAYS} Hari
+                          Pelacak Shift Minggu Ini: <strong>{workDaysCount}</strong> / 7 Hari
                         </span>
-                        <span className={`font-bold ${maxReached ? 'text-rose-600' : 'text-[#3E0F8D]'}`}>
-                          {maxReached ? 'Wajib 2 Hari Libur' : `Sisa: ${remainingDays} hari`}
+                        <span className={`font-bold ${
+                          trackerLevel === 'red'
+                            ? 'text-rose-600'
+                            : trackerLevel === 'yellow'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}>
+                          {trackerLevel === 'red'
+                            ? '🔴 Merah (7 Hari)'
+                            : trackerLevel === 'yellow'
+                            ? '🟡 Kuning (6 Hari)'
+                            : `🟢 Hijau (Sisa: ${remainingDays} hari)`}
                         </span>
                       </div>
-                      <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                      <div className="w-full h-1.5 bg-gray-200/80 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
-                            maxReached ? 'bg-rose-500' : workDaysCount >= 4 ? 'bg-amber-500' : 'bg-[#9564DD]'
+                            trackerLevel === 'red'
+                              ? 'bg-rose-500'
+                              : trackerLevel === 'yellow'
+                              ? 'bg-amber-400'
+                              : 'bg-emerald-500'
                           }`}
-                          style={{ width: `${Math.min(100, (workDaysCount / MAX_WORK_DAYS) * 100)}%` }}
+                          style={{ width: `${Math.min(100, (workDaysCount / 7) * 100)}%` }}
                         />
                       </div>
                     </div>
@@ -792,28 +789,50 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                 ))}
               </div>
 
-              {/* Maxed-out Caregivers Notice */}
-              {maxedCaregivers.length > 0 && (
-                <div className="mt-3 pt-3 border-t border-purple-200/60">
-                  <span className="text-[11px] font-bold text-gray-700 block mb-1">
-                    Pengasuh Batas 5 Hari Kerja (Wajib 2 Hari Libur):
-                  </span>
-                  <div className="flex flex-wrap gap-1">
-                    {maxedCaregivers.map(({ caregiver, offDates }) => (
-                      <span
-                        key={caregiver.id}
-                        className="text-[10px] px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-medium"
-                      >
-                        {maskPHI(caregiver.nama, isMaskedPHI)} (Libur: {offDates.map(o => o.dayName).join(', ')})
+              {/* Yellow and Red Caregivers Notice */}
+              {(yellowCaregivers.length > 0 || redCaregivers.length > 0) && (
+                <div className="mt-3 pt-3 border-t border-purple-200/60 space-y-1.5">
+                  {yellowCaregivers.length > 0 && (
+                    <div>
+                      <span className="text-[11px] font-bold text-amber-900 block mb-0.5">
+                        Pengasuh Clock In 6 Hari (Status Kuning):
                       </span>
-                    ))}
-                  </div>
+                      <div className="flex flex-wrap gap-1">
+                        {yellowCaregivers.map(({ caregiver, offDates }) => (
+                          <span
+                            key={caregiver.id}
+                            className="text-[10px] px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 font-medium"
+                          >
+                            {maskPHI(caregiver.nama, isMaskedPHI)} (6 Hari • Libur: {offDates.map(o => o.dayName).join(', ')})
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {redCaregivers.length > 0 && (
+                    <div>
+                      <span className="text-[11px] font-bold text-rose-900 block mb-0.5">
+                        Pengasuh Bertugas 7 Hari Penuh (Status Merah):
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {redCaregivers.map(({ caregiver }) => (
+                          <span
+                            key={caregiver.id}
+                            className="text-[10px] px-2 py-0.5 rounded bg-rose-50 text-rose-900 border border-rose-200 font-medium"
+                          >
+                            {maskPHI(caregiver.nama, isMaskedPHI)} (7 Hari Penuh)
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
             <div className="text-[10px] text-gray-500 bg-white/70 p-2 rounded-lg border border-purple-100">
-              💡 <strong>Aturan Yayasan:</strong> Setiap relawan dibatasi maksimal 5 shift per minggu untuk mencegah kelelahan dan menjaga konsentrasi perawatan bayi.
+              💡 <strong>Pelacak Shift RUTH:</strong> Berfungsi sebagai counter/pelacak rotasi. Hijau (≤ 5 hari), Kuning (6 hari jika pengasuh ingin clock in 6 hari), dan Merah (7 hari). Pengasuh tetap dapat dijadwalkan sesuai kesediaan.
             </div>
           </div>
         </div>
@@ -1124,10 +1143,11 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                   {pengasuhList.map((p) => {
                     const pCheck = computeCaregiverWeeklyWorkDays(p.nama, formData.tanggal, data || [], editingItem?.id);
                     const isTr = p.is_trained !== false && p.training_status !== 'Belum Ditraining';
-                    const isFull = !pCheck.canScheduleOnTargetDate;
+                    const icon = pCheck.trackerLevel === 'green' ? '🟢' : pCheck.trackerLevel === 'yellow' ? '🟡' : '🔴';
+                    const levelText = pCheck.trackerLevel === 'green' ? 'Hijau' : pCheck.trackerLevel === 'yellow' ? 'Kuning (6 Hari)' : 'Merah (7 Hari)';
                     return (
                       <option key={p.id} value={p.nama}>
-                        {p.nama} ({p.tipe || 'Tetap'} • {pCheck.workDaysCount}/5 Hari Kerja{isFull ? ' • BATAS 5 HARI (Wajib Libur)' : ''} • {isTr ? 'Sudah Ditraining' : 'Belum Ditraining'})
+                        {p.nama} ({p.tipe || 'Tetap'} • {pCheck.workDaysCount} Hari [{icon} {levelText}] • {isTr ? 'Sudah Ditraining' : 'Belum Ditraining'})
                       </option>
                     );
                   })}
@@ -1150,48 +1170,59 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                   </div>
                 )}
 
-                {/* 5-Day Work Limit & Status Indicator in Modal */}
+                {/* Live Shift Counter & Status Indicator in Modal (Green <=5, Yellow 6, Red 7) */}
                 {formData.nama_pengasuh && modalWorkDaysCheck && (
                   <div className={`mt-2 p-2.5 rounded-xl border text-[11px] ${
-                    isForbiddenWorkDay
-                      ? 'bg-rose-50 border-rose-300 text-rose-950 shadow-xs'
-                      : modalWorkDaysCheck.isMaxDaysReached
+                    modalWorkDaysCheck.trackerLevel === 'red'
+                      ? 'bg-rose-50 border-rose-300 text-rose-950'
+                      : modalWorkDaysCheck.trackerLevel === 'yellow'
                       ? 'bg-amber-50 border-amber-300 text-amber-950'
-                      : 'bg-purple-50 border-purple-200 text-purple-950'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-950'
                   }`}>
                     <div className="flex items-center justify-between font-bold">
                       <span className="flex items-center space-x-1">
-                        <CalendarClock className="w-3.5 h-3.5 text-[#3E0F8D]" />
-                        <span>Status Hari Kerja ({formatDate(modalWorkDaysCheck.weekStartStr)} - {formatDate(modalWorkDaysCheck.weekEndStr)}):</span>
+                        <CalendarClock className={`w-3.5 h-3.5 ${
+                          modalWorkDaysCheck.trackerLevel === 'red'
+                            ? 'text-rose-600'
+                            : modalWorkDaysCheck.trackerLevel === 'yellow'
+                            ? 'text-amber-600'
+                            : 'text-emerald-600'
+                        }`} />
+                        <span>Pelacak Rotasi Shift ({formatDate(modalWorkDaysCheck.weekStartStr)} - {formatDate(modalWorkDaysCheck.weekEndStr)}):</span>
                       </span>
-                      <span className={`font-mono px-2 py-0.5 rounded text-[10px] ${
-                        isForbiddenWorkDay
-                          ? 'bg-rose-200 text-rose-900 font-extrabold'
-                          : modalWorkDaysCheck.isMaxDaysReached
-                          ? 'bg-amber-200 text-amber-900 font-extrabold'
-                          : 'bg-purple-200 text-[#3E0F8D]'
+                      <span className={`font-mono px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                        modalWorkDaysCheck.trackerLevel === 'red'
+                          ? 'bg-rose-200 text-rose-900 border border-rose-300'
+                          : modalWorkDaysCheck.trackerLevel === 'yellow'
+                          ? 'bg-amber-200 text-amber-900 border border-amber-300'
+                          : 'bg-emerald-200 text-emerald-900 border border-emerald-300'
                       }`}>
-                        {modalWorkDaysCheck.workDaysCount} / 5 Hari Kerja
+                        {modalWorkDaysCheck.trackerLevel === 'green' && `🟢 ${modalWorkDaysCheck.workDaysCount} Hari (Hijau - Aman)`}
+                        {modalWorkDaysCheck.trackerLevel === 'yellow' && `🟡 ${modalWorkDaysCheck.workDaysCount} Hari (Kuning - 6 Hari)`}
+                        {modalWorkDaysCheck.trackerLevel === 'red' && `🔴 ${modalWorkDaysCheck.workDaysCount} Hari (Merah - 7 Hari)`}
                       </span>
                     </div>
 
-                    {isForbiddenWorkDay ? (
-                      <div className="mt-1.5 p-2 bg-white rounded-lg border border-rose-300 text-rose-800 leading-relaxed font-medium">
-                        <div className="flex items-start space-x-1.5">
-                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                          <span>{modalWorkDaysCheck.validationReason}</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="mt-1 text-gray-600 space-y-0.5">
-                        <p>
-                          Hari kerja minggu ini: <strong>{modalWorkDaysCheck.workDates.length > 0 ? modalWorkDaysCheck.workDates.map(d => formatDate(d)).join(', ') : 'Belum ada jadwal'}</strong>.
+                    <div className="mt-1 text-gray-700 space-y-0.5">
+                      <p>
+                        Hari kerja terjadwal: <strong>{modalWorkDaysCheck.workDates.length > 0 ? modalWorkDaysCheck.workDates.map(d => formatDate(d)).join(', ') : 'Belum ada jadwal'}</strong>.
+                      </p>
+                      {modalWorkDaysCheck.trackerLevel === 'yellow' && (
+                        <p className="text-amber-800 font-semibold">
+                          🟡 Pengasuh mengambil 6 hari kerja. Penjadwalan shift tetap diizinkan.
                         </p>
+                      )}
+                      {modalWorkDaysCheck.trackerLevel === 'red' && (
+                        <p className="text-rose-700 font-semibold">
+                          🔴 Pengasuh telah mengambil 7 hari penuh minggu ini. Harap perhatikan kesehatan pengasuh.
+                        </p>
+                      )}
+                      {modalWorkDaysCheck.offDates.length > 0 && (
                         <p className="text-gray-500">
-                          Hari libur wajib ({modalWorkDaysCheck.offDaysCount} hari): {modalWorkDaysCheck.offDates.map(o => o.dayName).join(', ')}.
+                          Hari libur tersisa ({modalWorkDaysCheck.offDaysCount} hari): {modalWorkDaysCheck.offDates.map(o => o.dayName).join(', ')}.
                         </p>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1422,21 +1453,9 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isForbiddenWorkDay}
-                  className={`px-5 py-2 rounded-xl text-xs font-semibold shadow-sm transition-all flex items-center space-x-1.5 ${
-                    isForbiddenWorkDay
-                      ? 'bg-gray-200 text-gray-500 cursor-not-allowed border border-gray-300'
-                      : 'bg-[#3E0F8D] hover:bg-[#28095E] text-white cursor-pointer'
-                  }`}
+                  className="px-5 py-2 rounded-xl text-xs font-semibold shadow-sm transition-all flex items-center space-x-1.5 bg-[#3E0F8D] hover:bg-[#28095E] text-white cursor-pointer"
                 >
-                  {isForbiddenWorkDay ? (
-                    <>
-                      <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                      <span>Batas 5 Hari Kerja Tercapai (Wajib 2 Hari Libur)</span>
-                    </>
-                  ) : (
-                    <span>{editingItem ? 'Simpan Perubahan' : 'Jadwalkan Shift'}</span>
-                  )}
+                  <span>{editingItem ? 'Simpan Perubahan' : 'Jadwalkan Shift'}</span>
                 </button>
               </div>
             </form>

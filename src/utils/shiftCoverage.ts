@@ -281,6 +281,8 @@ export function getMondaySundayWeek(dateStr: string): {
   };
 }
 
+export type CaregiverShiftTrackerLevel = 'green' | 'yellow' | 'red';
+
 export interface CaregiverWeeklyWorkDaysResult {
   caregiverName: string;
   targetDate: string;
@@ -289,18 +291,24 @@ export interface CaregiverWeeklyWorkDaysResult {
   weekDates: { dateStr: string; dayName: string }[];
   workDates: string[]; // unique date strings in this week where caregiver works
   workDaysCount: number; // distinct working days in the week
-  maxAllowedDays: number; // always 5 days
-  remainingDays: number; // maxAllowedDays - workDaysCount
-  isMaxDaysReached: boolean; // workDaysCount >= 5
-  offDates: { dateStr: string; dayName: string }[]; // dates where caregiver does NOT work (must be >= 2)
+  trackerLevel: CaregiverShiftTrackerLevel; // 'green' (<=5 days), 'yellow' (6 days), 'red' (7 days)
+  statusLabel: string; // e.g. "Normal (≤ 5 Hari)", "Ekstra (6 Hari)", "Penuh (7 Hari)"
+  maxAllowedDays: number; // 7 days in a week
+  standardQuotaDays: number; // 5 days standard guidance
+  remainingDays: number; // days remaining in the 7-day week
+  isMaxDaysReached: boolean; // workDaysCount >= 7 (all 7 days occupied)
+  offDates: { dateStr: string; dayName: string }[]; // dates where caregiver does NOT work
   offDaysCount: number;
-  canScheduleOnTargetDate: boolean;
+  canScheduleOnTargetDate: boolean; // Always true: counter instead of limiter so pengasuh can clock in 6 or 7 days
   validationReason?: string;
 }
 
 /**
- * Computes work days per week for a caregiver and validates the 5-day work limit rule:
- * "if they have taken 5 days of ngasuh work they cannot be scheduled for the other 2 days".
+ * Computes work days per week for a caregiver as an active counter / tracker:
+ * - Green: <= 5 days
+ * - Yellow: 6 days (some pengasuh want to clock in 6 days)
+ * - Red: 7 days (all 7 days worked)
+ * Non-blocking: does not forbid scheduling.
  */
 export function computeCaregiverWeeklyWorkDays(
   caregiverName: string,
@@ -329,36 +337,37 @@ export function computeCaregiverWeeklyWorkDays(
 
   const workDates = Array.from(workDatesSet).sort();
   const workDaysCount = workDates.length;
-  const maxAllowedDays = 5;
-  const isMaxDaysReached = workDaysCount >= maxAllowedDays;
+  const standardQuotaDays = 5;
+  const maxAllowedDays = 7;
   const remainingDays = Math.max(0, maxAllowedDays - workDaysCount);
+  const isMaxDaysReached = workDaysCount >= maxAllowedDays;
 
   const offDates = weekDates.filter((d) => !workDatesSet.has(d.dateStr));
   const offDaysCount = offDates.length;
 
-  let canScheduleOnTargetDate = true;
+  // Counter color logic:
+  // Green: <= 5 days
+  // Yellow: 6 days
+  // Red: 7 days
+  let trackerLevel: CaregiverShiftTrackerLevel = 'green';
+  let statusLabel = `${workDaysCount} Hari (Hijau - Normal)`;
   let validationReason: string | undefined = undefined;
 
-  if (normName) {
-    const isAlreadyWorkingOnDate = workDatesSet.has(targetDate);
-    // If not already working on targetDate and already worked 5 days, scheduling is forbidden
-    if (!isAlreadyWorkingOnDate && workDaysCount >= maxAllowedDays) {
-      canScheduleOnTargetDate = false;
-      const dayMap: Record<string, string> = {
-        'Minggu': 'Minggu', 'Senin': 'Senin', 'Selasa': 'Selasa', 
-        'Rabu': 'Rabu', 'Kamis': 'Kamis', 'Jumat': 'Jumat', 'Sabtu': 'Sabtu'
-      };
-      const workedDaysFormatted = weekDates
-        .filter((w) => workDatesSet.has(w.dateStr))
-        .map((w) => `${w.dayName} (${w.dateStr})`)
-        .join(', ');
-      const offDaysFormatted = offDates
-        .map((w) => `${w.dayName} (${w.dateStr})`)
-        .join(', ');
-
-      validationReason = `Pengasuh ${caregiverName} sudah mengambil 5 hari kerja mengasuh minggu ini [${workedDaysFormatted}]. Berdasarkan SOP yayasan, pengasuh wajib libur 2 hari dan TIDAK DAPAT dijadwalkan untuk 2 hari lainnya [${offDaysFormatted}].`;
-    }
+  if (workDaysCount >= 7) {
+    trackerLevel = 'red';
+    statusLabel = '7/7 Hari (Merah - Penuh)';
+    validationReason = `Pengasuh ${caregiverName} telah bertugas penuh 7 hari minggu ini tanpa hari libur (Status: Merah). Harap perhatikan kesehatan dan pemulihan pengasuh.`;
+  } else if (workDaysCount === 6) {
+    trackerLevel = 'yellow';
+    statusLabel = '6/7 Hari (Kuning - Shift Tambahan)';
+    validationReason = `Pengasuh ${caregiverName} telah dijadwalkan 6 hari kerja minggu ini (Status: Kuning). Pengasuh tetap diizinkan bertugas atas persetujuan.`;
+  } else {
+    trackerLevel = 'green';
+    statusLabel = `${workDaysCount} Hari (Hijau - Aman)`;
   }
+
+  // Counter instead of limiter: always allow scheduling
+  const canScheduleOnTargetDate = true;
 
   return {
     caregiverName,
@@ -368,7 +377,10 @@ export function computeCaregiverWeeklyWorkDays(
     weekDates,
     workDates,
     workDaysCount,
+    trackerLevel,
+    statusLabel,
     maxAllowedDays,
+    standardQuotaDays,
     remainingDays,
     isMaxDaysReached,
     offDates,

@@ -92,7 +92,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const roleInfo = getRoleBadge(currentUser.role);
 
   return (
-    <header className="sticky top-0 z-40 bg-[#3E0F8D] text-white shadow-md border-b-2 border-[#9564DD]/40 w-full max-w-full overflow-hidden">
+    <header className="sticky top-0 z-50 bg-[#3E0F8D] text-white shadow-md border-b-2 border-[#9564DD]/40 w-full max-w-full">
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16 gap-2">
           

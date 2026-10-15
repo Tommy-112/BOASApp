@@ -495,10 +495,17 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
 
       {/* Dropdown Popover */}
       {isOpen && (
-        <div
-          id="notification-dropdown-panel"
-          className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 max-w-sm sm:max-w-none bg-white text-gray-900 rounded-2xl shadow-2xl border border-purple-200 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top"
-        >
+        <>
+          {/* Mobile backdrop to dismiss dropdown cleanly */}
+          <div
+            className="fixed inset-0 bg-black/25 sm:hidden z-40 animate-in fade-in duration-150"
+            onClick={() => setIsOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            id="notification-dropdown-panel"
+            className="fixed inset-x-3 top-16 mx-auto sm:mx-0 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 w-auto max-w-md sm:w-96 bg-white text-gray-900 rounded-2xl shadow-2xl border border-purple-200 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top"
+          >
           {/* Header */}
           <div className="px-4 py-3 bg-[#3E0F8D] text-white flex items-center justify-between">
             <div className="flex items-center space-x-2">
@@ -742,7 +749,8 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
             )}
           </div>
         </div>
-      )}
-    </div>
+      </>
+    )}
+  </div>
   );
 };
