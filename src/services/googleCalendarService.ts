@@ -1,100 +1,166 @@
-import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  signInWithPopup,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  User,
-  signOut,
-} from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { PenjadwalanKlien, JadwalPengasuh } from '../types';
 
-// Initialize Firebase App
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+// Client ID from Google Cloud Console (BOASapp project)
+const GOOGLE_CLIENT_ID =
+  firebaseConfig.oAuthClientId ||
+  '43541590470-sqmcf6jrjp6dlfdqku38igj8031cmjj2.apps.googleusercontent.com';
 
-const provider = new GoogleAuthProvider();
-// Request Google Calendar events scope
-provider.addScope('https://www.googleapis.com/auth/calendar.events');
-// Prompt user to select account or consent
-provider.setCustomParameters({
-  prompt: 'select_account consent',
-});
-
-// Flag to indicate if sign-in is in progress
-let isSigningIn = false;
-// Cache access token in memory (never in localStorage/sessionStorage)
+// Cache in memory and sessionStorage
 let cachedAccessToken: string | null = null;
 let currentGoogleUser: User | null = null;
 
-export const initGoogleCalendarAuth = (
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: () => void
-) => {
-  return onAuthStateChanged(auth, async (user: User | null) => {
-    currentGoogleUser = user;
-    if (user) {
-      if (cachedAccessToken) {
-        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        if (onAuthFailure) onAuthFailure();
-      }
+// Try to restore from sessionStorage on page load
+try {
+  const savedToken = sessionStorage.getItem('gcal_token');
+  const savedUser = sessionStorage.getItem('gcal_user');
+  if (savedToken && savedUser) {
+    cachedAccessToken = savedToken;
+    currentGoogleUser = JSON.parse(savedUser) as User;
+  }
+} catch {
+  // Ignore sessionStorage errors
+}
+
+type AuthSuccessCallback = (user: User, token: string) => void;
+type AuthFailureCallback = () => void;
+const listeners = new Set<{ onAuthSuccess?: AuthSuccessCallback; onAuthFailure?: AuthFailureCallback }>();
+
+const notifyAuthListeners = (user: User | null, token: string | null) => {
+  listeners.forEach(({ onAuthSuccess, onAuthFailure }) => {
+    if (user && token) {
+      if (onAuthSuccess) onAuthSuccess(user, token);
     } else {
-      cachedAccessToken = null;
-      currentGoogleUser = null;
       if (onAuthFailure) onAuthFailure();
     }
   });
+};
+
+// Dynamically load Google Identity Services script
+const loadGsiScript = (): Promise<void> => {
+  return new Promise((resolve, reject) => {
+    if (typeof window !== 'undefined' && (window as any).google?.accounts?.oauth2) {
+      return resolve();
+    }
+    if (typeof document === 'undefined') return resolve();
+
+    const existing = document.getElementById('google-gsi-client');
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', (e) => reject(e));
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.id = 'google-gsi-client';
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Gagal memuat Google Identity Services script.'));
+    document.head.appendChild(script);
+  });
+};
+
+export const initGoogleCalendarAuth = (
+  onAuthSuccess?: AuthSuccessCallback,
+  onAuthFailure?: AuthFailureCallback
+) => {
+  const listener = { onAuthSuccess, onAuthFailure };
+  listeners.add(listener);
+
+  // If already authenticated in memory/session, notify immediately
+  if (currentGoogleUser && cachedAccessToken) {
+    if (onAuthSuccess) onAuthSuccess(currentGoogleUser, cachedAccessToken);
+  }
+
+  // Pre-load GSI script in background
+  loadGsiScript().catch((err) => console.warn('GSI Script preload notice:', err));
+
+  return () => {
+    listeners.delete(listener);
+  };
 };
 
 export const signInWithGoogleCalendar = async (): Promise<{
   user: User;
   accessToken: string;
 } | null> => {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Gagal memperoleh token akses Google Calendar.');
-    }
+  await loadGsiScript();
 
-    cachedAccessToken = credential.accessToken;
-    currentGoogleUser = result.user;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } catch (error: any) {
-    console.error('Google Calendar sign-in error:', error);
-    let friendlyMessage = error.message || 'Gagal menghubungkan Google Calendar.';
-    
-    if (error.code === 'auth/popup-closed-by-user') {
-      friendlyMessage = 'Jendela login Google ditutup sebelum proses otorisasi selesai. Silakan coba kembali dan selesaikan izin di jendela pop-up.';
-    } else if (error.code === 'auth/popup-blocked') {
-      friendlyMessage = 'Jendela pop-up login Google diblokir oleh browser Anda. Harap izinkan pop-up pada peramban/browser untuk melanjutkan.';
-    } else if (error.code === 'auth/unauthorized-domain') {
-      friendlyMessage = 'Domain aplikasi belum terdaftar di daftar "Authorized Domains" Firebase Authentication Console.';
-    } else if (
-      error.code === 'auth/access-denied' ||
-      String(error.message).toLowerCase().includes('access_denied') ||
-      String(error.message).toLowerCase().includes('403') ||
-      String(error.message).toLowerCase().includes('restricted') ||
-      String(error.message).toLowerCase().includes('not verified')
-    ) {
-      friendlyMessage =
-        'Akses Ditolak Google (Error 403 / Akun Pribadi): Akun Google pribadi Anda belum terdaftar sebagai "Test User" di Google Cloud Console. Karena aplikasi ini menggunakan izin kalender (Google Calendar API) dalam mode pengujian (Testing), Google mewajibkan email Anda ditambahkan ke daftar "Test Users" pada menu OAuth Consent Screen di Google Cloud Console.';
-    }
-    
-    const enhancedError = new Error(friendlyMessage);
-    (enhancedError as any).originalError = error;
-    (enhancedError as any).isTestUserIssue = 
-      error.code === 'auth/access-denied' ||
-      String(error.message).toLowerCase().includes('access_denied') ||
-      String(error.message).toLowerCase().includes('403');
-    throw enhancedError;
-  } finally {
-    isSigningIn = false;
+  if (typeof window === 'undefined' || !(window as any).google?.accounts?.oauth2) {
+    throw new Error('Google Identity Services belum siap. Harap muat ulang halaman.');
   }
+
+  return new Promise((resolve, reject) => {
+    try {
+      const tokenClient = (window as any).google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: 'https://www.googleapis.com/auth/calendar.events email profile openid',
+        callback: async (tokenResponse: any) => {
+          if (tokenResponse.error) {
+            let friendlyMessage = 'Gagal memperoleh izin Google Calendar.';
+            if (tokenResponse.error === 'access_denied') {
+              friendlyMessage =
+                'Akses Ditolak (Error 403): Email akun Google Anda belum terdaftar sebagai "Test User" di Google Cloud Console pada project BOASapp, atau izin dibatalkan.';
+            } else if (tokenResponse.error === 'popup_blocked_by_browser') {
+              friendlyMessage = 'Jendela pop-up login Google diblokir oleh browser Anda. Harap izinkan pop-up peramban.';
+            }
+            const err = new Error(friendlyMessage);
+            (err as any).originalError = tokenResponse;
+            return reject(err);
+          }
+
+          const token = tokenResponse.access_token;
+          cachedAccessToken = token;
+          try {
+            sessionStorage.setItem('gcal_token', token);
+          } catch {}
+
+          // Fetch user profile info
+          try {
+            const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            const profile = userRes.ok ? await userRes.json() : {};
+            const googleUser: User = {
+              email: profile.email || null,
+              displayName: profile.name || profile.email || 'Akun Google',
+              photoURL: profile.picture || null,
+              uid: profile.sub || `g-${Date.now()}`,
+            } as unknown as User;
+
+            currentGoogleUser = googleUser;
+            try {
+              sessionStorage.setItem('gcal_user', JSON.stringify(googleUser));
+            } catch {}
+
+            notifyAuthListeners(googleUser, token);
+            resolve({ user: googleUser, accessToken: token });
+          } catch {
+            const fallbackUser: User = {
+              email: 'Akun Terhubung',
+              displayName: 'Google Calendar User',
+              photoURL: null,
+              uid: `g-${Date.now()}`,
+            } as unknown as User;
+
+            currentGoogleUser = fallbackUser;
+            notifyAuthListeners(fallbackUser, token);
+            resolve({ user: fallbackUser, accessToken: token });
+          }
+        },
+        error_callback: (err: any) => {
+          reject(new Error(err?.message || 'Jendela login Google ditutup atau diblokir.'));
+        },
+      });
+
+      tokenClient.requestAccessToken({ prompt: 'consent' });
+    } catch (err: any) {
+      reject(err);
+    }
+  });
 };
 
 export const getGoogleCalendarAccessToken = async (): Promise<string | null> => {
@@ -106,9 +172,20 @@ export const getCurrentGoogleCalendarUser = (): User | null => {
 };
 
 export const signOutGoogleCalendar = async (): Promise<void> => {
-  await signOut(auth);
+  if (cachedAccessToken && typeof window !== 'undefined' && (window as any).google?.accounts?.oauth2) {
+    try {
+      (window as any).google.accounts.oauth2.revoke(cachedAccessToken, () => {});
+    } catch (e) {
+      console.warn('Google token revoke warning:', e);
+    }
+  }
   cachedAccessToken = null;
   currentGoogleUser = null;
+  try {
+    sessionStorage.removeItem('gcal_token');
+    sessionStorage.removeItem('gcal_user');
+  } catch {}
+  notifyAuthListeners(null, null);
 };
 
 export interface CalendarEventPayload {
@@ -135,7 +212,6 @@ const formatDateTimeWithZone = (dateStr: string, timeStr: string): string => {
   const [year, month, day] = dateStr.split('-').map(Number);
   const [hour, minute] = (timeStr || '09:00').split(':').map(Number);
   const pad = (n: number) => String(n).padStart(2, '0');
-  // Format as YYYY-MM-DDTHH:mm:ss+07:00
   return `${year}-${pad(month)}-${pad(day)}T${pad(hour || 0)}:${pad(minute || 0)}:00+07:00`;
 };
 
@@ -211,12 +287,12 @@ export const syncBoasScheduleToGoogle = async (
     summary: `[Konseling BOAS] ${schedule.nama} (${schedule.status_triase || 'Triase'})`,
     description: [
       `Sesi Konseling Yayasan BOAS Peduli Generasi`,
-      `👤 Klien: ${schedule.nama}`,
-      `🧑‍⚕️ Konselor: ${schedule.pj_konselor || 'Belum Ditentukan'}`,
-      `🏷️ Status Triase: ${schedule.status_triase || '-'}`,
-      `📍 Metode: ${schedule.online_offline || 'Offline'} (${schedule.tempat_konseling || 'Ruang Konseling BOAS'})`,
-      `📋 Status Sesi: ${schedule.status_sesi || 'Menunggu Sesi'}`,
-      schedule.catatan_jadwal ? `📝 Catatan: ${schedule.catatan_jadwal}` : '',
+      `Klien: ${schedule.nama}`,
+      `Konselor: ${schedule.pj_konselor || 'Belum Ditentukan'}`,
+      `Status Triase: ${schedule.status_triase || '-'}`,
+      `Metode: ${schedule.online_offline || 'Offline'} (${schedule.tempat_konseling || 'Ruang Konseling BOAS'})`,
+      `Status Sesi: ${schedule.status_sesi || 'Menunggu Sesi'}`,
+      schedule.catatan_jadwal ? `Catatan: ${schedule.catatan_jadwal}` : '',
       `\nSinkronisasi otomatis dari Aplikasi BOAS & RUTH`,
     ]
       .filter(Boolean)
@@ -270,12 +346,12 @@ export const syncRuthShiftToGoogle = async (
   const payload: CalendarEventPayload = {
     summary: `[Shift RUTH] ${caregiverName} - ${shift.shift || 'Shift'} (${startTime} - ${endTime})`,
     description: [
-      `🏠 Roster Shift Yayasan Rumah Tumbuh Harapan (RUTH) Bandung`,
-      `👩‍🍼 Pengasuh: ${caregiverName}`,
-      `⏰ Shift: ${shift.shift || '-'} (${startTime} - ${endTime})`,
-      `👶 Bayi Diasuh: ${babyList}`,
-      `📌 Status Kehadiran: ${shift.status || 'Hadir'}`,
-      shift.catatan ? `📝 Catatan: ${shift.catatan}` : '',
+      `Roster Shift Yayasan Rumah Tumbuh Harapan (RUTH) Bandung`,
+      `Pengasuh: ${caregiverName}`,
+      `Shift: ${shift.shift || '-'} (${startTime} - ${endTime})`,
+      `Bayi Diasuh: ${babyList}`,
+      `Status Kehadiran: ${shift.status || 'Hadir'}`,
+      shift.catatan ? `Catatan: ${shift.catatan}` : '',
       `\nSinkronisasi otomatis dari Aplikasi BOAS & RUTH (Jadwal Pengasuhan 24 Jam)`,
     ]
       .filter(Boolean)
