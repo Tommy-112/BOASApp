@@ -13,6 +13,7 @@ import { ArchiveView } from './components/archive/ArchiveView';
 import { SecurityBackupView } from './components/security/SecurityBackupView';
 import { AuditLogsView } from './components/security/AuditLogsView';
 import { HamburgerMenuDrawer } from './components/HamburgerMenuDrawer';
+import { KonselorAccountInfoModal } from './components/boas/KonselorAccountInfoModal';
 
 import { 
   UserAccount, 
@@ -90,6 +91,53 @@ export default function App() {
   const [forgotNotesInput, setForgotNotesInput] = useState('');
   const [isSubmittingForgot, setIsSubmittingForgot] = useState(false);
   const [forgotSuccessMessage, setForgotPasswordSuccessMessage] = useState<string | null>(null);
+
+  // Counselor Account Info Modal State (Accessible directly via Navbar/Drawer profile)
+  const [isNavbarAccountModalOpen, setIsNavbarAccountModalOpen] = useState(false);
+  const [navbarAccountTarget, setNavbarAccountTarget] = useState<DaftarKonselor | null>(null);
+
+  const handleOpenNavbarAccountInfo = () => {
+    const found = daftarKonselor.find(
+      (c) =>
+        (currentUser.email && c.email && c.email.toLowerCase() === currentUser.email.toLowerCase()) ||
+        c.nama.toLowerCase().includes(currentUser.name.toLowerCase()) ||
+        currentUser.name.toLowerCase().includes(c.nama.toLowerCase()) ||
+        (c.account_id && String(c.account_id) === String(currentUser.id))
+    );
+    const target: DaftarKonselor = found || {
+      id: 	emp-,
+      nama: currentUser.name,
+      kelamin: 'P',
+      no_wa: '',
+      email: currentUser.email || '',
+      posisi: currentUser.role === 'admin' ? 'Head Admin' : 'Konselor BOAS',
+      status_aktif: 'Aktif',
+      keahlian_spesialisasi: '',
+      alamat: '',
+    };
+    setNavbarAccountTarget(target);
+    setIsNavbarAccountModalOpen(true);
+  };
+
+  const handleSaveNavbarAccountInfo = async (id: string, data: Partial<DaftarKonselor>) => {
+    if (id.startsWith('temp-')) {
+      await handleAddDaftarKonselor({
+        ...data,
+        nama: data.nama || currentUser.name,
+        kelamin: data.kelamin || 'P',
+        no_wa: data.no_wa || '',
+        email: data.email || currentUser.email || '',
+        status_aktif: data.status_aktif || 'Aktif',
+        account_id: currentUser.id,
+      } as any);
+    } else {
+      await handleEditDaftarKonselor(id, data);
+    }
+    if (data.nama && data.nama.trim()) {
+      setCurrentUser((prev) => ({ ...prev, name: data.nama! }));
+    }
+    showToast('Informasi profil akun konselor berhasil disimpan!', 'success');
+  };
 
   const [isLoading, setIsLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -1375,6 +1423,7 @@ export default function App() {
         passwordResetRequests={passwordResetRequests}
         onSelectTab={handleSelectTab}
         onReloadData={loadData}
+        onOpenAccountInfo={handleOpenNavbarAccountInfo}
       />
 
       {/* Hamburger Navigation Drawer (Full module selector with strict RBAC) */}
@@ -1387,6 +1436,7 @@ export default function App() {
         onSwitchMode={handleSwitchMode}
         onLogout={handleLogout}
         currentUser={currentUser}
+        onOpenAccountInfo={handleOpenNavbarAccountInfo}
       />
 
       {/* Main Content Area */}
@@ -1599,6 +1649,19 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Counselor Account Info Modal - Opened from Navbar or Drawer Profile */}
+      <KonselorAccountInfoModal
+        isOpen={isNavbarAccountModalOpen}
+        konselor={navbarAccountTarget}
+        currentUser={currentUser}
+        canEdit={true}
+        onClose={() => {
+          setIsNavbarAccountModalOpen(false);
+          setNavbarAccountTarget(null);
+        }}
+        onSave={handleSaveNavbarAccountInfo}
+      />
 
     </div>
   );
