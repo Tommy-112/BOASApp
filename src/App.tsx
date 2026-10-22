@@ -105,7 +105,7 @@ export default function App() {
         (c.account_id && String(c.account_id) === String(currentUser.id))
     );
     const target: DaftarKonselor = found || {
-      id: 	emp-,
+      id: 'temp-' + currentUser.id,
       nama: currentUser.name,
       kelamin: 'P',
       no_wa: '',
