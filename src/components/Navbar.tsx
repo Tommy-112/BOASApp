@@ -47,6 +47,7 @@ interface NavbarProps {
   passwordResetRequests?: PasswordResetRequest[];
   onSelectTab?: (tab: ActiveTab) => void;
   onReloadData?: () => Promise<void> | void;
+  onOpenAccountInfo?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -60,6 +61,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleMaskPHI,
   isMobileMenuOpen,
   onToggleMobileMenu,
+  onOpenAccountInfo,
   penjadwalanKlien = [],
   formulirKlien = [],
   jadwalPengasuh = [],
@@ -186,7 +188,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <div
               id="active-user-profile-badge"
-              className="flex items-center space-x-2 bg-[#28095E]/80 border border-[#9564DD]/40 rounded-xl p-1 sm:px-3 sm:py-1.5 text-left shadow-xs"
+              onClick={onOpenAccountInfo}
+              onDoubleClick={onOpenAccountInfo}
+              title="Klik dua kali untuk melihat & mengedit Info Akun Profil"
+              className="flex items-center space-x-2 bg-[#28095E]/80 border border-[#9564DD]/40 hover:border-[#E4DA72] rounded-xl p-1 sm:px-3 sm:py-1.5 text-left shadow-xs cursor-pointer transition-all select-none"
             >
               {currentUser.avatar ? (
                 <img
