@@ -40,7 +40,7 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
   const [isSaving, setIsSaving] = useState(false);
 
   // Google Calendar state
-  const [gcalUser, setGcalUser] = useState<string | null>(null);
+  const [gcalEmail, setGcalEmail] = useState<string | null>(null);
   const [isGcalLoading, setIsGcalLoading] = useState(false);
 
   const [formData, setFormData] = useState<Partial<DaftarKonselor>>({});
@@ -70,9 +70,9 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
     if (!isOpen) return;
     try {
       const user = getCurrentGoogleCalendarUser();
-      setGcalUser(user);
+      setGcalEmail(user?.email || (user ? 'Akun Google Terhubung' : null));
     } catch {
-      setGcalUser(null);
+      setGcalEmail(null);
     }
   }, [isOpen]);
 
@@ -99,7 +99,7 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
     try {
       await signInWithGoogleCalendar();
       const user = getCurrentGoogleCalendarUser();
-      setGcalUser(user);
+      setGcalEmail(user?.email || (user ? 'Akun Google Terhubung' : null));
     } catch (err) {
       console.error('Google Calendar connect error:', err);
     } finally {
@@ -111,7 +111,7 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
     setIsGcalLoading(true);
     try {
       await signOutGoogleCalendar();
-      setGcalUser(null);
+      setGcalEmail(null);
     } catch (err) {
       console.error('Google Calendar disconnect error:', err);
     } finally {
@@ -428,11 +428,11 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
                       langsung ke Google Calendar Anda.
                     </p>
 
-                    {gcalUser ? (
+                    {gcalEmail ? (
                       <div className="mt-3 space-y-2">
                         <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span className="text-xs font-semibold text-emerald-800 truncate">{gcalUser}</span>
+                          <span className="text-xs font-semibold text-emerald-800 truncate">{gcalEmail}</span>
                         </div>
                         {canEdit && (
                           <button
