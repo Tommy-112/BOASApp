@@ -13,10 +13,11 @@ import {
   CheckCircle2,
   AlertCircle
 } from 'lucide-react';
-import { DaftarKonselor } from '../../types';
+import { DaftarKonselor, UserAccount } from '../../types';
 import { maskPHI, maskPhone, maskEmail } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
+import { KonselorAccountInfoModal } from './KonselorAccountInfoModal';
 
 interface DaftarKonselorViewProps {
   data: DaftarKonselor[];
@@ -25,6 +26,8 @@ interface DaftarKonselorViewProps {
   onDelete: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
+  currentUser: UserAccount;
+  onAccountInfoSave: (id: string, data: Partial<DaftarKonselor>) => Promise<void>;
 }
 
 export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
@@ -34,6 +37,8 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
   onDelete,
   isMaskedPHI,
   canEdit,
+  currentUser,
+  onAccountInfoSave,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -43,6 +48,9 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DaftarKonselor | null>(null);
+
+  // Account Info Modal State
+  const [accountInfoTarget, setAccountInfoTarget] = useState<DaftarKonselor | null>(null);
 
   const [formData, setFormData] = useState({
     nama: '',
@@ -136,6 +144,14 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
   if (filterStatus !== 'ALL') activeFilterChips.push({ key: 'status', label: `Status: ${filterStatus}`, onRemove: () => setFilterStatus('ALL') });
   if (sortBy !== 'name_asc') activeFilterChips.push({ key: 'sort', label: `Urutan Kustom`, onRemove: () => setSortBy('name_asc') });
 
+  // Determine if current user can edit a specific konselor's account info
+  const getCanEditAccountInfo = (konselor: DaftarKonselor): boolean => {
+    if (currentUser.role === 'admin' || currentUser.role === 'counselor_boas') return true;
+    if (currentUser.email && konselor.email && currentUser.email === konselor.email) return true;
+    if (currentUser.name && konselor.nama && currentUser.name === konselor.nama) return true;
+    return false;
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header */}
@@ -149,7 +165,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
               </span>
             </div>
             <p className="text-sm text-gray-500 mt-1">
-              Data Seluruh Konselor & Psikolog Resmi Yayasan BOAS (Otomatis Bertambah dari Calon Lolos Seleksi)
+              Data Seluruh Konselor &amp; Psikolog Resmi Yayasan BOAS (Otomatis Bertambah dari Calon Lolos Seleksi)
             </p>
           </div>
 
@@ -218,7 +234,9 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
           <div
             key={c.id}
             id={`konselor-card-${c.id}`}
-            className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
+            className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between cursor-pointer"
+            onDoubleClick={() => setAccountInfoTarget(c)}
+            title="Klik dua kali untuk melihat info akun"
           >
             <div>
               <div className="flex items-start justify-between">
@@ -258,7 +276,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
                   <div className="flex items-center space-x-1">
                     <button
                       id={`edit-konselor-${c.id}`}
-                      onClick={() => openEditModal(c)}
+                      onClick={(e) => { e.stopPropagation(); openEditModal(c); }}
                       className="p-1.5 text-gray-400 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors"
                       title="Edit Data Konselor"
                     >
@@ -266,7 +284,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
                     </button>
                     <button
                       id={`delete-konselor-${c.id}`}
-                      onClick={() => setArchiveTarget({ id: c.id, nama: c.nama })}
+                      onClick={(e) => { e.stopPropagation(); setArchiveTarget({ id: c.id, nama: c.nama }); }}
                       className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
                       title="Arsipkan Data Konselor"
                     >
@@ -447,6 +465,16 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Account Info Modal (double-click) */}
+      <KonselorAccountInfoModal
+        isOpen={accountInfoTarget !== null}
+        konselor={accountInfoTarget}
+        currentUser={currentUser}
+        canEdit={accountInfoTarget ? getCanEditAccountInfo(accountInfoTarget) : false}
+        onClose={() => setAccountInfoTarget(null)}
+        onSave={onAccountInfoSave}
+      />
 
       {/* Archive Modal */}
       {archiveTarget && (
