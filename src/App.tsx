@@ -1445,6 +1445,8 @@ export default function App() {
                 onDelete={handleDeleteDaftarKonselor}
                 isMaskedPHI={isMaskedPHI}
                 canEdit={canEdit}
+                currentUser={currentUser}
+                onAccountInfoSave={handleEditDaftarKonselor}
               />
             )}
 
@@ -1601,3 +1603,5 @@ export default function App() {
     </div>
   );
 }
+
+
