@@ -4,35 +4,89 @@ const SYSTEM_SALT = process.env.SYSTEM_SALT || process.env.SECURITY_SALT || 'boa
 const BACKUP_PASSPHRASE = process.env.BACKUP_PASSPHRASE || 'boas-ruth-backup-key';
 const JWT_SECRET = process.env.JWT_SECRET || process.env.AUTH_SECRET || SYSTEM_SALT;
 
+// 32-byte key derived deterministically from SYSTEM_SALT for AES-256-GCM password storage
+const PWD_CIPHER_KEY = crypto.scryptSync(SYSTEM_SALT, 'boas-pwd-salt-v1', 32);
+
 /**
- * Hashes a plain password using a random 16-byte salt and scrypt
+ * Encrypts a plain password for secure at-rest storage (AES-256-GCM)
  */
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${hash}`;
+export function encryptPassword(plain: string): string {
+  if (!plain) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', PWD_CIPHER_KEY, iv);
+  let enc = cipher.update(plain, 'utf8', 'hex');
+  enc += cipher.final('hex');
+  const tag = cipher.getAuthTag().toString('hex');
+  return `enc:${iv.toString('hex')}:${tag}:${enc}`;
 }
 
 /**
- * Verifies a plain password against a stored hashed string (or legacy plain text)
+ * Decrypts a stored password back to plain text.
+ * If the password was stored as plain text, returns it safely as-is.
  */
-export function verifyPassword(password: string, storedHashOrPlain: string): boolean {
-  if (!storedHashOrPlain || typeof storedHashOrPlain !== 'string') return false;
-  if (storedHashOrPlain.includes(':')) {
-    const parts = storedHashOrPlain.split(':');
-    if (parts.length !== 2) return false;
-    const [salt, expectedHash] = parts;
-    const actualHash = crypto.scryptSync(password, salt, 64).toString('hex');
-    const bufActual = Buffer.from(actualHash);
-    const bufExpected = Buffer.from(expectedHash);
-    if (bufActual.length !== bufExpected.length) return false;
-    return crypto.timingSafeEqual(bufActual, bufExpected);
+export function decryptPassword(stored: string): string {
+  if (!stored) return '';
+  if (!stored.startsWith('enc:')) {
+    // Stored as legacy plain text or scrypt legacy
+    if (stored.includes(':')) {
+      // Legacy salt:hash cannot be decrypted, will be handled by verifyPassword
+      return stored;
+    }
+    return stored;
   }
-  // Safe comparison for legacy plain text passwords during transition
-  const a = Buffer.from(password);
-  const b = Buffer.from(storedHashOrPlain);
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  try {
+    const parts = stored.split(':');
+    if (parts.length !== 4) return stored;
+    const [, ivHex, tagHex, encHex] = parts;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', PWD_CIPHER_KEY, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    let dec = decipher.update(encHex, 'hex', 'utf8');
+    dec += decipher.final('utf8');
+    return dec;
+  } catch {
+    return stored;
+  }
+}
+
+/**
+ * Alias for encryptPassword for compatibility
+ */
+export const hashPassword = encryptPassword;
+
+/**
+ * Verifies entered plain password against stored password
+ * Supports encrypted passwords, plain text, and legacy salt:hash
+ */
+export function verifyPassword(enteredPlain: string, storedPassword: string): boolean {
+  if (!enteredPlain || !storedPassword) return false;
+  const cleanEntered = String(enteredPlain).trim();
+
+  // 1. If stored using AES-256-GCM encryption
+  if (storedPassword.startsWith('enc:')) {
+    const decrypted = decryptPassword(storedPassword);
+    return cleanEntered === decrypted.trim();
+  }
+
+  // 2. If stored in legacy salt:hash scrypt format
+  if (storedPassword.includes(':')) {
+    try {
+      const parts = storedPassword.split(':');
+      if (parts.length === 2) {
+        const [salt, expectedHash] = parts;
+        const actualHash = crypto.scryptSync(cleanEntered, salt, 64).toString('hex');
+        const bufActual = Buffer.from(actualHash);
+        const bufExpected = Buffer.from(expectedHash);
+        if (bufActual.length === bufExpected.length && crypto.timingSafeEqual(bufActual, bufExpected)) {
+          return true;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Fallback: plain text comparison
+  return cleanEntered === String(storedPassword).trim();
 }
 
 /**
