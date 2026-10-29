@@ -219,9 +219,15 @@ export default function App() {
 
       const safeFetchJson = async (url: string) => {
         try {
-          const res = await fetch(url, {
-            headers: { 'x-user-role': currentUser.role },
-          });
+          const token = localStorage.getItem('boas_auth_token');
+          const headers: Record<string, string> = {
+            'x-user-role': currentUser.role,
+            'x-user-id': currentUser.id,
+          };
+          if (token) {
+            headers['Authorization'] = `Bearer ${token}`;
+          }
+          const res = await fetch(url, { headers });
           if (!res.ok) {
             return null;
           }
@@ -335,6 +341,9 @@ export default function App() {
       const data = await res.json();
 
       if (res.ok && data.success && data.user) {
+        if (data.token) {
+          localStorage.setItem('boas_auth_token', data.token);
+        }
         const loggedInUser: UserAccount = {
           ...data.user,
           avatar: '',
@@ -360,6 +369,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    localStorage.removeItem('boas_auth_token');
     setIsAuthenticated(false);
     setLoginUsername('');
     setLoginPassword('');
@@ -1410,7 +1420,7 @@ export default function App() {
         {/* Bottom Middle: Copyright */}
         <footer className="w-full text-center pb-1 z-10">
           <p className="text-xs font-semibold text-gray-700 bg-white/80 backdrop-blur-xs inline-block px-4 py-1.5 rounded-full border border-gray-200/80 shadow-2xs">
-            © {new Date().getFullYear()} BOAS & RUTH. All rights reserved.
+            � {new Date().getFullYear()} BOAS & RUTH. All rights reserved.
           </p>
         </footer>
       </div>
@@ -1703,5 +1713,6 @@ export default function App() {
     </div>
   );
 }
+
 
 
