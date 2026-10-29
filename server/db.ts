@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { 
   PenjadwalanKlien, 
   CalonKonselor, 
@@ -15,25 +17,35 @@ import {
   ArchivedItem,
   PasswordResetRequest
 } from '../src/types.ts';
-import { computeRecordHash, encryptDatabaseSnapshot, decryptDatabaseSnapshot } from './crypto.ts';
+import { 
+  computeRecordHash, 
+  encryptDatabaseSnapshot, 
+  decryptDatabaseSnapshot,
+  hashPassword,
+  verifyPassword
+} from './crypto.ts';
 import { generateInitialDummyData } from './dummyData.ts';
 
 /**
  * =============================================================================
  * USER ACCOUNTS & ACCESS CONFIGURATION
  * =============================================================================
- * Konfigurasi Akun Pengguna Sistem:
- * - KakLael  (Password: Lael123)  -> Role: 'admin' (Akses penuh BOAS & RUTH, sama seperti Test Account)
- * - KakGrace (Password: Grace123) -> Role: 'counselor_boas' (BOAS Admin, Mode: 'BOAS')
- * - KakConny (Password: Conny123) -> Role: 'counselor_ruth' (RUTH Admin, Mode: 'RUTH')
- * - KakEriska (Password: Eriska123) -> Role: 'boas_counselor' (Konselor BOAS Klinis, Mode: 'BOAS')
+ * Konfigurasi Akun Pengguna Sistem (Default Preset):
+ * - KakLael  (Password default: Lael123)  -> Role: 'admin' (Head Admin)
+ * - KakGrace (Password default: Grace123) -> Role: 'counselor_boas' (BOAS Admin)
+ * - KakConny (Password default: Conny123) -> Role: 'counselor_ruth' (RUTH Admin)
+ * - KakEriska (Password default: Eriska123)-> Role: 'boas_counselor' (Konselor BOAS)
+ *
+ * Catatan Keamanan:
+ * Semua password disimpan dalam format salt:hash (scrypt) dan tidak pernah
+ * diekspos ke klien melalui API.
  * =============================================================================
  */
 export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-lael',
     username: 'KakLael',
-    password: 'Lael123',
+    password: hashPassword('Lael123'),
     name: 'KakLael',
     role: 'admin',
     account_type: 'admin',
@@ -52,7 +64,7 @@ export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-grace',
     username: 'KakGrace',
-    password: 'Grace123',
+    password: hashPassword('Grace123'),
     name: 'KakGrace',
     role: 'counselor_boas',
     account_type: 'admin',
@@ -71,7 +83,7 @@ export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-conny',
     username: 'KakConny',
-    password: 'Conny123',
+    password: hashPassword('Conny123'),
     name: 'KakConny',
     role: 'counselor_ruth',
     account_type: 'admin',
@@ -90,7 +102,7 @@ export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-eriska',
     username: 'KakEriska',
-    password: 'Eriska123',
+    password: hashPassword('Eriska123'),
     name: 'Kak Eriska',
     role: 'boas_counselor',
     account_type: 'counselor',
@@ -125,8 +137,90 @@ class DatabaseStore {
   public users: UserAccount[] = [];
   public passwordResetRequests: PasswordResetRequest[] = [];
 
+  private storageFilePath = path.join(process.cwd(), 'boas-ruth-storage.json');
+  private saveDebounceTimer: NodeJS.Timeout | null = null;
+
   constructor() {
-    this.seedInitialData();
+    const loaded = this.loadFromDisk();
+    if (!loaded) {
+      this.seedInitialData();
+    }
+  }
+
+  /**
+   * Persists database state to disk safely with debouncing
+   */
+  public persistToDisk() {
+    if (this.saveDebounceTimer) {
+      clearTimeout(this.saveDebounceTimer);
+    }
+    this.saveDebounceTimer = setTimeout(() => {
+      try {
+        const data = {
+          penjadwalanKlien: this.penjadwalanKlien,
+          calonKonselor: this.calonKonselor,
+          daftarKonselor: this.daftarKonselor,
+          foldersKlien: this.foldersKlien,
+          laporanSesiKonseling: this.laporanSesiKonseling,
+          formulirKlien: this.formulirKlien,
+          arsipBoas: this.arsipBoas,
+          dataPengasuh: this.dataPengasuh,
+          dataBayi: this.dataBayi,
+          jadwalPengasuh: this.jadwalPengasuh,
+          arsipRuth: this.arsipRuth,
+          auditLogs: this.auditLogs,
+          backups: this.backups,
+          users: this.users,
+          passwordResetRequests: this.passwordResetRequests,
+        };
+        fs.writeFileSync(this.storageFilePath, JSON.stringify(data, null, 2), 'utf-8');
+      } catch (err) {
+        console.warn('[DB] Could not persist database to disk:', err);
+      }
+    }, 200);
+  }
+
+  /**
+   * Loads persisted database state from disk if available
+   */
+  public loadFromDisk(): boolean {
+    try {
+      if (!fs.existsSync(this.storageFilePath)) return false;
+      const raw = fs.readFileSync(this.storageFilePath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.penjadwalanKlien)) this.penjadwalanKlien = parsed.penjadwalanKlien;
+      if (Array.isArray(parsed.calonKonselor)) this.calonKonselor = parsed.calonKonselor;
+      if (Array.isArray(parsed.daftarKonselor)) this.daftarKonselor = parsed.daftarKonselor;
+      if (Array.isArray(parsed.foldersKlien)) this.foldersKlien = parsed.foldersKlien;
+      if (Array.isArray(parsed.laporanSesiKonseling)) this.laporanSesiKonseling = parsed.laporanSesiKonseling;
+      if (Array.isArray(parsed.formulirKlien)) this.formulirKlien = parsed.formulirKlien;
+      if (Array.isArray(parsed.arsipBoas)) this.arsipBoas = parsed.arsipBoas;
+      if (Array.isArray(parsed.dataPengasuh)) this.dataPengasuh = parsed.dataPengasuh;
+      if (Array.isArray(parsed.dataBayi)) this.dataBayi = parsed.dataBayi;
+      if (Array.isArray(parsed.jadwalPengasuh)) this.jadwalPengasuh = parsed.jadwalPengasuh;
+      if (Array.isArray(parsed.arsipRuth)) this.arsipRuth = parsed.arsipRuth;
+      if (Array.isArray(parsed.auditLogs)) this.auditLogs = parsed.auditLogs;
+      if (Array.isArray(parsed.backups)) this.backups = parsed.backups;
+      if (Array.isArray(parsed.passwordResetRequests)) this.passwordResetRequests = parsed.passwordResetRequests;
+
+      if (Array.isArray(parsed.users) && parsed.users.length > 0) {
+        this.users = parsed.users;
+        // Ensure any preset user missing is added
+        for (const preset of PRESET_USERS) {
+          if (!this.users.some((u) => u.id === preset.id || u.username.toLowerCase() === preset.username.toLowerCase())) {
+            this.users.push(JSON.parse(JSON.stringify(preset)));
+          }
+        }
+      } else {
+        this.users = JSON.parse(JSON.stringify(PRESET_USERS));
+      }
+
+      console.log('[DB] Successfully loaded state from storage file.');
+      return true;
+    } catch (err) {
+      console.warn('[DB] Failed reading disk state, seeding initial data instead:', err);
+      return false;
+    }
   }
 
   public seedInitialData() {
@@ -146,6 +240,7 @@ class DatabaseStore {
     this.backups = [];
     this.users = JSON.parse(JSON.stringify(PRESET_USERS));
     this.passwordResetRequests = [];
+    this.persistToDisk();
   }
 
   public resetAndSeedDummyData() {
@@ -168,15 +263,39 @@ class DatabaseStore {
     if (!this.users || this.users.length === 0) {
       this.users = JSON.parse(JSON.stringify(PRESET_USERS));
     }
+    this.persistToDisk();
   }
 
+  /**
+   * Sanitizes user object by stripping password and sensitive credentials
+   */
+  public sanitizeUser(user: UserAccount): UserAccount {
+    const { password: _p, ...safe } = user;
+    return safe as UserAccount;
+  }
+
+  /**
+   * Returns all users with stripped passwords for safe API transmission
+   */
+  public getSafeUsers(): UserAccount[] {
+    return this.users.map((u) => this.sanitizeUser(u));
+  }
+
+  /**
+   * Internal access to users (includes hashed passwords)
+   */
   public getUsers(): UserAccount[] {
     return this.users;
   }
 
   public createUser(user: UserAccount): UserAccount {
-    this.users.push(user);
-    return user;
+    const secureUser: UserAccount = {
+      ...user,
+      password: user.password ? hashPassword(user.password) : undefined,
+    };
+    this.users.push(secureUser);
+    this.persistToDisk();
+    return this.sanitizeUser(secureUser);
   }
 
   public updateUserPassword(userIdOrUsername: string, newPass: string): boolean {
@@ -184,8 +303,30 @@ class DatabaseStore {
       (u) => u.id === userIdOrUsername || u.username.toLowerCase() === userIdOrUsername.toLowerCase()
     );
     if (!user) return false;
-    user.password = newPass;
+    user.password = hashPassword(newPass);
+    this.persistToDisk();
     return true;
+  }
+
+  /**
+   * Validates plain password against stored hash with timing attack prevention
+   * and auto-upgrades legacy plain text passwords seamlessly.
+   */
+  public verifyUserCredentials(username: string, plainPassword: string): UserAccount | null {
+    const trimmedUser = String(username || '').trim().toLowerCase();
+    const user = this.users.find((u) => u.username.toLowerCase() === trimmedUser);
+    if (!user || !user.password) return null;
+
+    const isValid = verifyPassword(plainPassword, user.password);
+    if (isValid) {
+      // Seamlessly upgrade legacy plaintext password to salt:hash if needed
+      if (!user.password.includes(':')) {
+        user.password = hashPassword(plainPassword);
+        this.persistToDisk();
+      }
+      return user;
+    }
+    return null;
   }
 
   public updateUser(userId: string, updates: Partial<UserAccount>): UserAccount | null {
@@ -202,13 +343,15 @@ class DatabaseStore {
         ...updates.permissions,
       };
     }
-    return user;
+    this.persistToDisk();
+    return this.sanitizeUser(user);
   }
 
   public deleteUser(userId: string): boolean {
     const idx = this.users.findIndex((u) => u.id === userId);
     if (idx !== -1) {
       this.users.splice(idx, 1);
+      this.persistToDisk();
       return true;
     }
     return false;
@@ -220,6 +363,7 @@ class DatabaseStore {
 
   public createPasswordResetRequest(req: PasswordResetRequest): PasswordResetRequest {
     this.passwordResetRequests.unshift(req);
+    this.persistToDisk();
     return req;
   }
 
@@ -233,6 +377,7 @@ class DatabaseStore {
       req.new_password = newPassword;
       this.updateUserPassword(req.username, newPassword);
     }
+    this.persistToDisk();
     return true;
   }
 
@@ -261,15 +406,18 @@ class DatabaseStore {
     if (this.auditLogs.length > 500) {
       this.auditLogs.pop();
     }
+    this.persistToDisk();
     return log;
   }
 
   public createBackup(createdBy: string) {
     const fullSnapshot = {
       exportedAt: new Date().toISOString(),
-      version: '2.4.0-secure',
+      version: '2.5.0-secure',
       penjadwalanKlien: this.penjadwalanKlien,
       calonKonselor: this.calonKonselor,
+      daftarKonselor: this.daftarKonselor,
+      foldersKlien: this.foldersKlien,
       laporanSesiKonseling: this.laporanSesiKonseling,
       formulirKlien: this.formulirKlien,
       arsipBoas: this.arsipBoas,
@@ -277,12 +425,15 @@ class DatabaseStore {
       dataBayi: this.dataBayi,
       jadwalPengasuh: this.jadwalPengasuh,
       arsipRuth: this.arsipRuth,
+      users: this.getSafeUsers(),
     };
 
     const packageData = encryptDatabaseSnapshot(fullSnapshot);
     const totalRecords =
       this.penjadwalanKlien.length +
       this.calonKonselor.length +
+      this.daftarKonselor.length +
+      this.foldersKlien.length +
       this.laporanSesiKonseling.length +
       this.formulirKlien.length +
       this.arsipBoas.length +
@@ -303,6 +454,7 @@ class DatabaseStore {
     };
 
     this.backups.unshift({ meta, packageData });
+    this.persistToDisk();
     return meta;
   }
 
@@ -312,9 +464,11 @@ class DatabaseStore {
       throw new Error(`Backup dengan ID ${backupId} tidak ditemukan.`);
     }
 
-    const decrypted = decryptDatabaseSnapshot(found.packageData, passphrase || 'boas-ruth-backup-key');
+    const decrypted = decryptDatabaseSnapshot(found.packageData, passphrase);
     if (decrypted.penjadwalanKlien) this.penjadwalanKlien = decrypted.penjadwalanKlien;
     if (decrypted.calonKonselor) this.calonKonselor = decrypted.calonKonselor;
+    if (decrypted.daftarKonselor) this.daftarKonselor = decrypted.daftarKonselor;
+    if (decrypted.foldersKlien) this.foldersKlien = decrypted.foldersKlien;
     if (decrypted.laporanSesiKonseling) this.laporanSesiKonseling = decrypted.laporanSesiKonseling;
     if (decrypted.formulirKlien) this.formulirKlien = decrypted.formulirKlien;
     if (decrypted.arsipBoas) this.arsipBoas = decrypted.arsipBoas;
@@ -322,6 +476,16 @@ class DatabaseStore {
     if (decrypted.dataBayi) this.dataBayi = decrypted.dataBayi;
     if (decrypted.jadwalPengasuh) this.jadwalPengasuh = decrypted.jadwalPengasuh;
     if (decrypted.arsipRuth) this.arsipRuth = decrypted.arsipRuth;
+
+    if (decrypted.users && Array.isArray(decrypted.users)) {
+      for (const u of decrypted.users) {
+        if (!this.users.some((existing) => existing.id === u.id || existing.username.toLowerCase() === u.username.toLowerCase())) {
+          this.users.push(u);
+        }
+      }
+    }
+
+    this.persistToDisk();
 
     return {
       restoredAt: new Date().toISOString(),
@@ -425,6 +589,7 @@ class DatabaseStore {
       id
     );
 
+    this.persistToDisk();
     return archived;
   }
 
@@ -465,6 +630,7 @@ class DatabaseStore {
       item.original_id
     );
 
+    this.persistToDisk();
     return true;
   }
 
@@ -481,6 +647,7 @@ class DatabaseStore {
       `Menghapus permanen rekam arsip BOAS: ${item.title} (${item.id})`,
       item.id
     );
+    this.persistToDisk();
     return true;
   }
 
@@ -554,6 +721,7 @@ class DatabaseStore {
       id
     );
 
+    this.persistToDisk();
     return archived;
   }
 
@@ -588,6 +756,7 @@ class DatabaseStore {
       item.original_id
     );
 
+    this.persistToDisk();
     return true;
   }
 
@@ -604,6 +773,7 @@ class DatabaseStore {
       `Menghapus permanen rekam arsip RUTH: ${item.title} (${item.id})`,
       item.id
     );
+    this.persistToDisk();
     return true;
   }
 
@@ -628,6 +798,9 @@ class DatabaseStore {
       newRecords.push(record);
     }
 
+    if (newRecords.length > 0) {
+      this.persistToDisk();
+    }
     return newRecords;
   }
 }
