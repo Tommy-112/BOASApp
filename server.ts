@@ -82,11 +82,7 @@ async function startServer() {
     const trimmedUser = String(username || '').trim();
     const trimmedPass = String(password || '');
 
-    const matched = db.getUsers().find(
-      (u) =>
-        u.username.toLowerCase() === trimmedUser.toLowerCase() &&
-        u.password === trimmedPass
-    );
+    const matched = db.verifyUserCredentials(trimmedUser, trimmedPass);
 
     if (!matched) {
       return res.status(401).json({
