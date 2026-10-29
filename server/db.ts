@@ -16,6 +16,7 @@ import {
   PasswordResetRequest
 } from '../src/types.ts';
 import { computeRecordHash, encryptDatabaseSnapshot, decryptDatabaseSnapshot } from './crypto.ts';
+import { generateInitialDummyData } from './dummyData.ts';
 
 /**
  * =============================================================================
@@ -40,6 +41,13 @@ export const PRESET_USERS: UserAccount[] = [
     avatar: '',
     email: '',
     created_at: '2026-01-01T00:00:00.000Z',
+    permissions: {
+      can_view_audit_trail: true,
+      can_create_account: true,
+      can_reset_password: true,
+      can_manage_backup: true,
+      can_delete_account: true,
+    },
   },
   {
     id: 'usr-grace',
@@ -52,6 +60,13 @@ export const PRESET_USERS: UserAccount[] = [
     avatar: '',
     email: '',
     created_at: '2026-01-01T00:00:00.000Z',
+    permissions: {
+      can_view_audit_trail: false,
+      can_create_account: false,
+      can_reset_password: false,
+      can_manage_backup: false,
+      can_delete_account: false,
+    },
   },
   {
     id: 'usr-conny',
@@ -64,6 +79,13 @@ export const PRESET_USERS: UserAccount[] = [
     avatar: '',
     email: '',
     created_at: '2026-01-01T00:00:00.000Z',
+    permissions: {
+      can_view_audit_trail: false,
+      can_create_account: false,
+      can_reset_password: false,
+      can_manage_backup: false,
+      can_delete_account: false,
+    },
   },
   {
     id: 'usr-eriska',
@@ -76,6 +98,13 @@ export const PRESET_USERS: UserAccount[] = [
     avatar: '',
     email: 'eriska@boas.org',
     created_at: '2026-02-01T00:00:00.000Z',
+    permissions: {
+      can_view_audit_trail: false,
+      can_create_account: false,
+      can_reset_password: false,
+      can_manage_backup: false,
+      can_delete_account: false,
+    },
   },
 ];
 
@@ -101,21 +130,26 @@ class DatabaseStore {
   }
 
   public seedInitialData() {
-    this.daftarKonselor = [];
-    this.formulirKlien = [];
-    this.penjadwalanKlien = [];
-    this.foldersKlien = [];
-    this.laporanSesiKonseling = [];
-    this.calonKonselor = [];
-    this.dataPengasuh = [];
-    this.dataBayi = [];
-    this.jadwalPengasuh = [];
+    const dummy = generateInitialDummyData();
+    this.daftarKonselor = dummy.daftarKonselor;
+    this.formulirKlien = dummy.formulirKlien;
+    this.penjadwalanKlien = dummy.penjadwalanKlien;
+    this.foldersKlien = dummy.foldersKlien;
+    this.laporanSesiKonseling = dummy.laporanSesiKonseling;
+    this.calonKonselor = dummy.calonKonselor;
+    this.dataPengasuh = dummy.dataPengasuh;
+    this.dataBayi = dummy.dataBayi;
+    this.jadwalPengasuh = dummy.jadwalPengasuh;
     this.arsipBoas = [];
     this.arsipRuth = [];
     this.auditLogs = [];
     this.backups = [];
     this.users = JSON.parse(JSON.stringify(PRESET_USERS));
     this.passwordResetRequests = [];
+  }
+
+  public resetAndSeedDummyData() {
+    this.seedInitialData();
   }
 
   public clearAllDummyData() {
@@ -152,6 +186,23 @@ class DatabaseStore {
     if (!user) return false;
     user.password = newPass;
     return true;
+  }
+
+  public updateUser(userId: string, updates: Partial<UserAccount>): UserAccount | null {
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return null;
+    if (updates.role) user.role = updates.role;
+    if (updates.mode) user.mode = updates.mode;
+    if (updates.name) user.name = updates.name;
+    if (updates.email !== undefined) user.email = updates.email;
+    if (updates.account_type) user.account_type = updates.account_type;
+    if (updates.permissions) {
+      user.permissions = {
+        ...user.permissions,
+        ...updates.permissions,
+      };
+    }
+    return user;
   }
 
   public deleteUser(userId: string): boolean {
@@ -216,7 +267,7 @@ class DatabaseStore {
   public createBackup(createdBy: string) {
     const fullSnapshot = {
       exportedAt: new Date().toISOString(),
-      version: '2.4.0-hipaa',
+      version: '2.4.0-secure',
       penjadwalanKlien: this.penjadwalanKlien,
       calonKonselor: this.calonKonselor,
       laporanSesiKonseling: this.laporanSesiKonseling,
@@ -261,7 +312,7 @@ class DatabaseStore {
       throw new Error(`Backup dengan ID ${backupId} tidak ditemukan.`);
     }
 
-    const decrypted = decryptDatabaseSnapshot(found.packageData, passphrase || 'boas-ruth-hipaa-backup-key');
+    const decrypted = decryptDatabaseSnapshot(found.packageData, passphrase || 'boas-ruth-backup-key');
     if (decrypted.penjadwalanKlien) this.penjadwalanKlien = decrypted.penjadwalanKlien;
     if (decrypted.calonKonselor) this.calonKonselor = decrypted.calonKonselor;
     if (decrypted.laporanSesiKonseling) this.laporanSesiKonseling = decrypted.laporanSesiKonseling;

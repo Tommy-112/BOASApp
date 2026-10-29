@@ -34,7 +34,7 @@ export type UserRole =
   | 'boas_counselor' 
   | 'ruth_coordinator'
   | 'boas_intake'
-  | 'hipaa_auditor';
+  | 'security_auditor';
 
 export type ActiveTab = 
   | 'dashboard'
@@ -64,6 +64,14 @@ export interface ArchivedItem {
   reason?: string;
 }
 
+export interface UserPermissions {
+  can_view_audit_trail?: boolean;
+  can_create_account?: boolean;
+  can_reset_password?: boolean;
+  can_manage_backup?: boolean;
+  can_delete_account?: boolean;
+}
+
 export interface UserAccount {
   id: string;
   username: string;
@@ -75,6 +83,7 @@ export interface UserAccount {
   password?: string;
   account_type?: 'admin' | 'counselor' | 'babysitter' | string;
   created_at?: string;
+  permissions?: UserPermissions;
 }
 
 export interface PasswordResetRequest {
@@ -363,7 +372,7 @@ export interface JadwalPengasuh {
   edited_at?: string;
 }
 
-// ================= HIPAA & SECURITY ENTITIES =================
+// ================= AUDIT & SECURITY ENTITIES =================
 
 export interface AuditLog {
   id: string;

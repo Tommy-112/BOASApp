@@ -116,9 +116,14 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
     { id: 'arsip-ruth' as ActiveTab, label: 'Arsip RUTH', icon: FolderArchive, desc: 'Berkas & Riwayat Terarsip' },
   ];
 
+  // Audit Trail dapat dilihat oleh Head Admin atau pengguna yang diberikan izin can_view_audit_trail
+  const canViewAuditTrail = isSuperAdmin || Boolean(currentUser.permissions?.can_view_audit_trail);
+
   const securityModules = [
-    { id: 'security-backup' as ActiveTab, label: 'Keamanan & Backup', icon: ShieldCheck, desc: 'Snapshot & Audit Integritas' },
-    { id: 'audit-logs' as ActiveTab, label: 'Audit Trail', icon: History, desc: 'Log Akses & Keamanan Sistem' },
+    { id: 'security-backup' as ActiveTab, label: 'Keamanan & Backup', icon: ShieldCheck, desc: 'Pengaturan Akun & Cadangan' },
+    ...(canViewAuditTrail
+      ? [{ id: 'audit-logs' as ActiveTab, label: 'Audit Trail', icon: History, desc: 'Log Akses & Keamanan Sistem' }]
+      : []),
   ];
 
   const handleItemClick = (tabId: ActiveTab, targetMode?: AppMode) => {
@@ -248,16 +253,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
                     : 'bg-purple-50 hover:bg-purple-100 text-[#3E0F8D] font-bold border border-purple-200'
                 }`}
               >
-                <div
-                onClick={() => {
-                  if (onOpenAccountInfo) {
-                    onOpenAccountInfo();
-                    onClose();
-                  }
-                }}
-                title="Buka Info Akun Profil Konselor"
-                className="flex items-center space-x-3 min-w-0 cursor-pointer p-1 -m-1 rounded-xl hover:bg-purple-100/60 transition-colors"
-              >
+                <div className="flex items-center space-x-3 min-w-0">
                   <div className="p-2 rounded-lg bg-[#E4DA72] text-[#3E0F8D] shrink-0">
                     <Calendar className="w-4 h-4" />
                   </div>
@@ -306,16 +302,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
                             : 'bg-white hover:bg-purple-50 text-gray-700 hover:text-[#3E0F8D] border border-gray-100'
                         }`}
                       >
-                        <div
-                onClick={() => {
-                  if (onOpenAccountInfo) {
-                    onOpenAccountInfo();
-                    onClose();
-                  }
-                }}
-                title="Buka Info Akun Profil Konselor"
-                className="flex items-center space-x-3 min-w-0 cursor-pointer p-1 -m-1 rounded-xl hover:bg-purple-100/60 transition-colors"
-              >
+                        <div className="flex items-center space-x-3 min-w-0">
                           <div className={`p-2 rounded-lg ${
                             isActive ? 'bg-[#9564DD] text-white' : 'bg-purple-50 text-[#3E0F8D] group-hover:bg-purple-100'
                           }`}>
@@ -372,16 +359,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
                             : 'bg-white hover:bg-purple-50 text-gray-700 hover:text-[#3E0F8D] border border-gray-100'
                         }`}
                       >
-                        <div
-                onClick={() => {
-                  if (onOpenAccountInfo) {
-                    onOpenAccountInfo();
-                    onClose();
-                  }
-                }}
-                title="Buka Info Akun Profil Konselor"
-                className="flex items-center space-x-3 min-w-0 cursor-pointer p-1 -m-1 rounded-xl hover:bg-purple-100/60 transition-colors"
-              >
+                        <div className="flex items-center space-x-3 min-w-0">
                           <div className={`p-2 rounded-lg ${
                             isActive ? 'bg-[#9564DD] text-white' : 'bg-purple-50 text-[#3E0F8D] group-hover:bg-purple-100'
                           }`}>
@@ -431,16 +409,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
                             : 'bg-white hover:bg-purple-50 text-gray-700 hover:text-[#3E0F8D] border border-gray-100'
                         }`}
                       >
-                        <div
-                onClick={() => {
-                  if (onOpenAccountInfo) {
-                    onOpenAccountInfo();
-                    onClose();
-                  }
-                }}
-                title="Buka Info Akun Profil Konselor"
-                className="flex items-center space-x-3 min-w-0 cursor-pointer p-1 -m-1 rounded-xl hover:bg-purple-100/60 transition-colors"
-              >
+                        <div className="flex items-center space-x-3 min-w-0">
                           <div className={`p-2 rounded-lg ${
                             isActive ? 'bg-[#3E0F8D] text-white' : 'bg-gray-100 text-gray-600 group-hover:bg-purple-100 group-hover:text-[#3E0F8D]'
                           }`}>
@@ -529,6 +498,10 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
                   <span>Logout</span>
                 </button>
               )}
+            </div>
+
+            <div className="pt-2 border-t border-gray-100 flex items-center justify-end text-[11px] text-gray-400 font-medium">
+              <span>v2.4.0</span>
             </div>
           </div>
 

@@ -97,13 +97,19 @@ export default function App() {
   const [navbarAccountTarget, setNavbarAccountTarget] = useState<DaftarKonselor | null>(null);
 
   const handleOpenNavbarAccountInfo = () => {
-    const found = daftarKonselor.find(
-      (c) =>
-        (currentUser.email && c.email && c.email.toLowerCase() === currentUser.email.toLowerCase()) ||
-        c.nama.toLowerCase().includes(currentUser.name.toLowerCase()) ||
-        currentUser.name.toLowerCase().includes(c.nama.toLowerCase()) ||
-        (c.account_id && String(c.account_id) === String(currentUser.id))
-    );
+    const clean = (s?: string) => (s || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    const currNameClean = clean(currentUser.name);
+    const currUserClean = clean(currentUser.username);
+
+    const found = daftarKonselor.find((c) => {
+      if (currentUser.email && c.email && c.email.toLowerCase() === currentUser.email.toLowerCase()) return true;
+      if (c.account_id && String(c.account_id) === String(currentUser.id)) return true;
+      const cNameClean = clean(c.nama);
+      if (currNameClean && cNameClean && (cNameClean === currNameClean || cNameClean.includes(currNameClean) || currNameClean.includes(cNameClean))) return true;
+      if (currUserClean && cNameClean && (cNameClean === currUserClean || cNameClean.includes(currUserClean) || currUserClean.includes(cNameClean))) return true;
+      return false;
+    });
+
     const target: DaftarKonselor = found || {
       id: 'temp-' + currentUser.id,
       nama: currentUser.name,
@@ -120,23 +126,34 @@ export default function App() {
   };
 
   const handleSaveNavbarAccountInfo = async (id: string, data: Partial<DaftarKonselor>) => {
-    if (id.startsWith('temp-')) {
-      await handleAddDaftarKonselor({
-        ...data,
-        nama: data.nama || currentUser.name,
-        kelamin: data.kelamin || 'P',
-        no_wa: data.no_wa || '',
-        email: data.email || currentUser.email || '',
-        status_aktif: data.status_aktif || 'Aktif',
-        account_id: currentUser.id,
-      } as any);
-    } else {
-      await handleEditDaftarKonselor(id, data);
+    try {
+      if (id.startsWith('temp-')) {
+        const created = await handleAddDaftarKonselor({
+          ...data,
+          nama: data.nama || currentUser.name,
+          kelamin: data.kelamin || 'P',
+          no_wa: data.no_wa || '',
+          email: data.email || currentUser.email || '',
+          status_aktif: data.status_aktif || 'Aktif',
+          account_id: currentUser.id,
+        } as any);
+        if (created && created.id) {
+          setNavbarAccountTarget(created);
+        }
+      } else {
+        await handleEditDaftarKonselor(id, data);
+        setNavbarAccountTarget((prev) => (prev ? { ...prev, ...data } : null));
+      }
+      if (data.nama && data.nama.trim()) {
+        setCurrentUser((prev) => ({ ...prev, name: data.nama! }));
+      }
+      showToast('Informasi profil akun konselor berhasil disimpan!', 'success');
+      loadData();
+    } catch (err: any) {
+      console.error('Error saving navbar account info:', err);
+      showToast(err.message || 'Gagal menyimpan profil akun konselor', 'error');
+      throw err;
     }
-    if (data.nama && data.nama.trim()) {
-      setCurrentUser((prev) => ({ ...prev, name: data.nama! }));
-    }
-    showToast('Informasi profil akun konselor berhasil disimpan!', 'success');
   };
 
   const [isLoading, setIsLoading] = useState(true);
@@ -190,6 +207,8 @@ export default function App() {
       if (!ruthValidTabs.includes(activeTab)) {
         setActiveTab('data-bayi');
       }
+    } else if (currentUser.role !== 'admin' && !currentUser.permissions?.can_view_audit_trail && activeTab === 'audit-logs') {
+      setActiveTab('dashboard');
     }
   }, [currentUser, activeTab]);
 
@@ -258,11 +277,20 @@ export default function App() {
         safeFetchJson('/api/ruth/jadwal'),
         safeFetchJson('/api/boas/arsip'),
         safeFetchJson('/api/ruth/arsip'),
-        currentUser.role === 'admin' ? safeFetchJson('/api/security/audit-logs') : Promise.resolve(null),
+        currentUser.role === 'admin' || currentUser.permissions?.can_view_audit_trail
+          ? safeFetchJson('/api/security/audit-logs')
+          : Promise.resolve(null),
         safeFetchJson('/api/auth/password-reset-requests'),
       ]);
 
-      if (usersRes) setAvailableUsers(normalizeList(usersRes, 'users'));
+      if (usersRes) {
+        const uList = normalizeList(usersRes, 'users');
+        setAvailableUsers(uList);
+        setCurrentUser((curr) => {
+          const match = uList.find((u: UserAccount) => u.id === curr.id);
+          return match ? { ...curr, ...match } : curr;
+        });
+      }
       if (resetRequestsRes) setPasswordResetRequests(normalizeList(resetRequestsRes, 'requests'));
       if (penjadwalanRes) setPenjadwalanKlien(normalizeList(penjadwalanRes, 'data'));
       if (calonRes) setCalonKonselor(normalizeList(calonRes, 'data'));
@@ -454,15 +482,16 @@ export default function App() {
       showToast('Akses Ditolak: Hanya Administrator yang dapat mengakses Sistem Keamanan', 'error');
       return;
     }
-    if (tab === 'audit-logs' && !isSuperAdmin) {
-      showToast('Akses Ditolak: Hanya Head Admin yang dapat melihat Audit Trail', 'error');
+    const canViewAuditTrail = isSuperAdmin || Boolean(currentUser.permissions?.can_view_audit_trail);
+    if (tab === 'audit-logs' && !canViewAuditTrail) {
+      showToast('Akses Ditolak: Anda belum diberikan izin untuk melihat Audit Trail. Hubungi Head Admin.', 'error');
       return;
     }
 
     setActiveTab(tab);
   };
 
-  const canEdit = currentUser.role !== 'hipaa_auditor';
+  const canEdit = currentUser.role !== 'security_auditor';
 
   // --- BOAS API Operations ---
   const handleAddPenjadwalanKlien = async (item: any) => {
@@ -591,9 +620,13 @@ export default function App() {
         setDaftarKonselor((prev) => [data.data, ...prev]);
         showToast('Konselor berhasil ditambahkan ke Daftar Konselor BOAS');
         loadData();
+        return data.data;
+      } else {
+        throw new Error(data.error || 'Gagal menambahkan konselor');
       }
-    } catch (err) {
-      showToast('Gagal menambahkan konselor', 'error');
+    } catch (err: any) {
+      showToast(err.message || 'Gagal menambahkan konselor', 'error');
+      throw err;
     }
   };
 
@@ -609,9 +642,13 @@ export default function App() {
         setDaftarKonselor((prev) => prev.map((k) => (k.id === id ? data.data : k)));
         showToast('Data Konselor diperbarui');
         loadData();
+        return data.data;
+      } else {
+        throw new Error(data.error || 'Gagal update konselor');
       }
-    } catch (err) {
-      showToast('Gagal update konselor', 'error');
+    } catch (err: any) {
+      showToast(err.message || 'Gagal update konselor', 'error');
+      throw err;
     }
   };
 
@@ -1622,7 +1659,7 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'audit-logs' && currentUser.role === 'admin' && (
+            {activeTab === 'audit-logs' && (currentUser.role === 'admin' || currentUser.permissions?.can_view_audit_trail) && (
               <AuditLogsView logs={auditLogs} currentUser={currentUser} showToast={showToast} />
             )}
           </div>

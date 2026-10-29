@@ -25,9 +25,11 @@ interface DataBayiViewProps {
   onAdd: (item: Omit<DataBayi, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<DataBayi>) => Promise<void>;
   onDelete: (id: string, reason?: string, withoutTrace?: boolean) => Promise<void>;
+  onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
   isAdmin?: boolean;
+  canDelete?: boolean;
 }
 
 export const DataBayiView: React.FC<DataBayiViewProps> = ({
@@ -35,12 +37,14 @@ export const DataBayiView: React.FC<DataBayiViewProps> = ({
   onAdd,
   onEdit,
   onDelete,
+  onPermanentDelete,
   isMaskedPHI,
   canEdit,
   isAdmin = false,
+  canDelete = false,
 }) => {
   // Baby client data is strictly restricted to Admin only (can be edited, archived, or deleted without a trace)
-  const canAdminManage = isAdmin;
+  const canAdminManage = isAdmin || canDelete;
 
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<{ id: string; nama: string } | null>(null);
@@ -118,8 +122,11 @@ export const DataBayiView: React.FC<DataBayiViewProps> = ({
   const handleConfirmPurgeWithoutTrace = async () => {
     if (!purgeTarget) return;
     try {
-      setIsPurging(true);
-      await onDelete(purgeTarget.id, 'Hapus Permanen Tanpa Jejak (Admin Privileged Action)', true);
+      if (onPermanentDelete) {
+        await onPermanentDelete(purgeTarget.id, 'Hapus Permanen (Admin RUTH)');
+      } else {
+        await onDelete(purgeTarget.id, 'Hapus Permanen Tanpa Jejak (Admin Privileged Action)', true);
+      }
       setPurgeTarget(null);
     } finally {
       setIsPurging(false);
@@ -251,7 +258,7 @@ export const DataBayiView: React.FC<DataBayiViewProps> = ({
             <div
               key={b.id}
               id={`bayi-card-${b.id}`}
-              className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
+              className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 hover:border-slate-300 transition-all flex flex-col justify-between"
             >
               <div>
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">

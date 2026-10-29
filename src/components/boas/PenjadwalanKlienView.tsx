@@ -27,11 +27,13 @@ import {
   ChevronUp,
   HeartHandshake,
   Heart,
-  CalendarClock
+  CalendarClock,
+  Trash2
 } from 'lucide-react';
 import { PenjadwalanKlien, FormulirKlien, DaftarKonselor, TipeKlien, StatusTriase } from '../../types';
 import { formatDate, maskPHI, maskEmail } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
+import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface PenjadwalanKlienViewProps {
@@ -41,8 +43,10 @@ interface PenjadwalanKlienViewProps {
   onAdd: (item: Omit<PenjadwalanKlien, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<PenjadwalanKlien>) => Promise<void>;
   onDelete: (id: string, reason?: string) => Promise<void>;
+  onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
+  canDelete?: boolean;
 }
 
 export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
@@ -52,10 +56,14 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
   onAdd,
   onEdit,
   onDelete,
+  onPermanentDelete,
   isMaskedPHI,
   canEdit,
+  canDelete = false,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [isDeletingPermanent, setIsDeletingPermanent] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTriase, setFilterTriase] = useState<string>('ALL');
   const [filterSesi, setFilterSesi] = useState<string>('ALL');
@@ -187,7 +195,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
         setFetchNotification({
           type: 'success',
           title: 'Berhasil Menarik Data dari Google Form!',
-          message: result.message || '1 formulir respon pendaftaran baru berhasil ditarik dan diverifikasi integritasnya via SHA-256 HMAC.',
+          message: result.message || '1 formulir pendaftaran baru berhasil disinkronkan ke database.',
           data: result.client,
         });
 
@@ -568,29 +576,29 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
   const getTriaseBadge = (status: PenjadwalanKlien['status_triase']) => {
     switch (status) {
       case 'Kode Merah':
-        return 'bg-red-100 text-red-800 border-red-300';
+        return 'bg-rose-50 text-rose-700 border-rose-200/80';
       case 'Kode Kuning':
-        return 'bg-amber-100 text-amber-800 border-amber-300';
+        return 'bg-amber-50 text-amber-700 border-amber-200/80';
       case 'Kode Hijau':
-        return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
       case 'Kode Hitam':
-        return 'bg-gray-900 text-white border-gray-700';
+        return 'bg-slate-800 text-white border-slate-700';
       case 'Belum Ditentukan':
       default:
-        return 'bg-slate-100 text-slate-700 border-slate-300';
+        return 'bg-slate-100 text-slate-700 border-slate-200';
     }
   };
 
   const getSesiBadge = (status: PenjadwalanKlien['status_sesi']) => {
     switch (status) {
       case 'Menunggu Sesi':
-        return 'bg-purple-100 text-[#3E0F8D] border-purple-300';
+        return 'bg-amber-50 text-amber-700 border-amber-200/80';
       case 'Aktif Konseling':
-        return 'bg-indigo-100 text-indigo-800 border-indigo-300';
+        return 'bg-purple-50 text-[#3E0F8D] border-purple-200/80';
       case 'Selesai':
-        return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
       default:
-        return 'bg-gray-100 text-gray-800 border-gray-300';
+        return 'bg-slate-100 text-slate-700 border-slate-200';
     }
   };
 
@@ -778,24 +786,25 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
           <div
             key={item.id}
             id={`klien-card-${item.id}`}
-            className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
+            className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 hover:border-slate-300 transition-all flex flex-col justify-between"
           >
             <div>
-              {/* Schedule Date & Session Time Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-gray-100">
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <div className="flex items-center space-x-1 bg-purple-50 text-[#3E0F8D] font-bold px-2.5 py-1 rounded-lg border border-purple-200">
-                    <Calendar className="w-3.5 h-3.5 text-[#3E0F8D]" />
-                    <span>{formatDate(item.tanggal_jadwal || item.tgl_masuk)}</span>
+              {/* Schedule Date & Session Time Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3.5 border-b border-slate-100">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="flex items-center space-x-1.5 text-slate-700 font-medium">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="tabular-nums">{formatDate(item.tanggal_jadwal || item.tgl_masuk)}</span>
                   </div>
-                  <div className="flex items-center space-x-1 bg-gray-100 text-gray-800 font-semibold font-mono px-2 py-1 rounded-lg">
-                    <Clock className="w-3.5 h-3.5 text-gray-500" />
+                  <span className="text-slate-300">·</span>
+                  <div className="flex items-center space-x-1 text-slate-600 font-mono text-xs tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
                     <span>{item.jam_sesi || '09:00 - 10:00'}</span>
                   </div>
                 </div>
 
                 <div className="flex items-center space-x-1.5 shrink-0">
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getSesiBadge(item.status_sesi)}`}>
+                  <span className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${getSesiBadge(item.status_sesi)}`}>
                     {item.status_sesi || 'Menunggu Sesi'}
                   </span>
                 </div>
@@ -804,7 +813,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
               {/* Client & Counselor Header Info */}
               <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
                 <div className="flex items-start space-x-3 min-w-0 flex-1">
-                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] font-bold flex items-center justify-center text-sm shrink-0 border border-purple-200">
+                  <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 font-semibold flex items-center justify-center text-xs shrink-0 border border-slate-200/80">
                     {item.kelamin === 'L' ? 'L' : 'P'}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -813,10 +822,10 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                         {maskPHI(item.nama, isMaskedPHI)}
                       </h3>
                       <span
-                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${
                           item.tipe_klien === 'Klien Ruth'
-                            ? 'bg-purple-100 text-[#3E0F8D] border-purple-300'
-                            : 'bg-blue-100 text-blue-800 border-blue-300'
+                            ? 'bg-purple-50 text-[#3E0F8D] border-purple-200'
+                            : 'bg-slate-100 text-slate-700 border-slate-200'
                         }`}
                       >
                         {item.tipe_klien || 'Klien External'}
@@ -824,12 +833,13 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                     </div>
 
                     {/* Head of Klien (P. Jawab Konselor) */}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-lg bg-[#3E0F8D] text-white flex items-center space-x-1 shadow-2xs">
-                        <HeartHandshake className="w-3 h-3 text-[#E4DA72]" />
-                        <span>P. Jawab: {item.pj_konselor || 'Belum Ditugaskan'}</span>
-                      </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <div className="flex items-center space-x-1 text-slate-700 font-medium">
+                        <HeartHandshake className="w-3.5 h-3.5 text-slate-400" />
+                        <span>PJ: {item.pj_konselor || 'Belum Ditugaskan'}</span>
+                      </div>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-600">
                         Sesi ke-{item.jumlah_sesi || 1}
                       </span>
                     </div>
@@ -864,16 +874,26 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                       >
                         <Archive className="w-4 h-4" />
                       </button>
+                      {canDelete && (
+                        <button
+                          id={`delete-klien-${item.id}`}
+                          onClick={() => setDeleteTarget({ id: item.id, nama: item.nama })}
+                          title="Hapus Permanen Jadwal Klien (Admin BOAS Only)"
+                          className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
               </div>
 
               {/* Status Triase & Inline Quick Update */}
-              <div className="mt-3 p-2.5 bg-gray-50 rounded-xl border border-gray-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="mt-3 p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/60 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center space-x-2">
                   <span className="text-[11px] font-semibold text-gray-500">Status Triase:</span>
-                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${getTriaseBadge(item.status_triase)}`}>
+                  <span className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${getTriaseBadge(item.status_triase)}`}>
                     {item.status_triase || 'Belum Ditentukan'}
                   </span>
                 </div>
@@ -885,7 +905,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                       value={item.status_triase || 'Belum Ditentukan'}
                       onChange={(e) => handleQuickUpdateTriase(item, e.target.value as StatusTriase)}
                       disabled={triaseUpdatingId === item.id}
-                      className="text-[11px] font-bold py-1 px-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#9564DD] cursor-pointer shadow-2xs"
+                      className="text-[11px] font-bold py-1 px-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-[#3E0F8D]/20 cursor-pointer shadow-xs"
                     >
                       <option value="Belum Ditentukan">Belum Ditentukan</option>
                       <option value="Kode Hijau">Kode Hijau</option>
@@ -929,15 +949,10 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
               </div>
             </div>
 
-            {/* Cryptographic Hash Badge */}
+            {/* Card Footer */}
             <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
-              <div className="flex items-center space-x-1.5 text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md font-mono border border-emerald-200">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span title={`SHA-256 HMAC: ${item.data_hash}`}>
-                  Hash: {item.data_hash ? item.data_hash.substring(0, 10) + '...' : 'Tervalidasi'}
-                </span>
-              </div>
               <span className="text-gray-400 text-[10px]">ID: {item.id}</span>
+              <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-semibold">Tersimpan Aman</span>
             </div>
           </div>
         ))}
@@ -1919,19 +1934,13 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                 </>
               )}
 
-              {/* Integritas Data & Audit Trail */}
-              <div className="bg-purple-50 p-3 rounded-xl border border-purple-200 space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-purple-900">Integritas Data SHA-256 HMAC:</span>
-                  <span className="font-mono text-purple-700">{detailPenjadwalanModal.data_hash || 'Tervalidasi'}</span>
+              {/* Riwayat Pembaruan Data */}
+              {(detailPenjadwalanModal.edited_by || detailPenjadwalanModal.edited_at) && (
+                <div className="bg-purple-50 p-3 rounded-xl border border-purple-200 text-[11px] text-purple-800 flex items-center justify-between">
+                  <span>Terakhir diperbarui oleh: {String(detailPenjadwalanModal.edited_by || '-')}</span>
+                  <span>Waktu: {detailPenjadwalanModal.edited_at ? formatDate(detailPenjadwalanModal.edited_at) : '-'}</span>
                 </div>
-                {(detailPenjadwalanModal.edited_by || detailPenjadwalanModal.edited_at) && (
-                  <div className="flex items-center justify-between text-[11px] text-purple-800 pt-1 border-t border-purple-200/60">
-                    <span>Terakhir diubah oleh ID: {String(detailPenjadwalanModal.edited_by || '-')}</span>
-                    <span>Waktu: {detailPenjadwalanModal.edited_at ? formatDate(detailPenjadwalanModal.edited_at) : '-'}</span>
-                  </div>
-                )}
-              </div>
+              )}
             </div>
 
             <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between">
@@ -1967,6 +1976,7 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
         title="Arsipkan Data Klien"
         itemName={archiveTarget?.nama || ''}
         module="BOAS"
+        category="Penjadwalan Klien"
         onClose={() => setArchiveTarget(null)}
         onConfirm={async (reason) => {
           if (archiveTarget) {
@@ -1975,6 +1985,30 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
           }
         }}
       />
+
+      {/* Delete Permanent Confirmation Modal (Admin BOAS Only) */}
+      {deleteTarget && (
+        <DeleteConfirmModal
+          isOpen={true}
+          title="Hapus Permanen Penjadwalan Klien"
+          itemName={deleteTarget.nama}
+          module="BOAS"
+          category="Penjadwalan Klien"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={async (reason) => {
+            if (onPermanentDelete) {
+              setIsDeletingPermanent(true);
+              try {
+                await onPermanentDelete(deleteTarget.id, reason);
+              } finally {
+                setIsDeletingPermanent(false);
+                setDeleteTarget(null);
+              }
+            }
+          }}
+          isLoading={isDeletingPermanent}
+        />
+      )}
     </div>
   );
 };

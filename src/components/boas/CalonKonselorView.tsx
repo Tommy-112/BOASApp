@@ -17,11 +17,13 @@ import {
   DownloadCloud,
   RefreshCw,
   AlertTriangle,
-  ArrowRight
+  ArrowRight,
+  Trash2
 } from 'lucide-react';
 import { CalonKonselor } from '../../types';
 import { maskPHI, maskPhone, maskEmail } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
+import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface CalonKonselorViewProps {
@@ -29,8 +31,10 @@ interface CalonKonselorViewProps {
   onAdd: (item: Omit<CalonKonselor, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<CalonKonselor>) => Promise<void>;
   onDelete: (id: string, reason?: string) => Promise<void>;
+  onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
+  canDelete?: boolean;
 }
 
 export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
@@ -38,10 +42,14 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
   onAdd,
   onEdit,
   onDelete,
+  onPermanentDelete,
   isMaskedPHI,
   canEdit,
+  canDelete = false,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [isDeletingPermanent, setIsDeletingPermanent] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<string>('latest');
@@ -98,7 +106,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
         setFetchNotification({
           type: 'success',
           title: 'Berhasil Menarik Data Calon Konselor dari Google Form!',
-          message: result.message || '1 berkas formulir rekrutmen calon konselor berhasil ditarik dan diverifikasi integritasnya via SHA-256 HMAC.',
+          message: result.message || '1 berkas formulir rekrutmen calon konselor berhasil disinkronkan ke database BOAS.',
           data: result.calon,
         });
 
@@ -319,12 +327,12 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
           <div
             key={c.id}
             id={`calon-card-${c.id}`}
-            className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
+            className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 hover:border-slate-300 transition-all flex flex-col justify-between"
           >
             <div>
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div className="flex items-start space-x-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] font-bold flex items-center justify-center text-sm shrink-0 border border-purple-200">
+                  <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 font-semibold flex items-center justify-center text-xs shrink-0 border border-slate-200/80">
                     {c.kelamin === 'L' ? 'L' : 'P'}
                   </div>
                   <div className="min-w-0">
@@ -358,6 +366,16 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
                     >
                       <Archive className="w-4 h-4" />
                     </button>
+                    {canDelete && (
+                      <button
+                        id={`delete-calon-${c.id}`}
+                        onClick={() => setDeleteTarget({ id: c.id, nama: c.nama })}
+                        title="Hapus Permanen Calon Konselor (Admin BOAS Only)"
+                        className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -394,15 +412,10 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
               </div>
             </div>
 
-            {/* Cryptographic Hash Badge */}
+            {/* Card Footer */}
             <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
-              <div className="flex items-center space-x-1.5 text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md font-mono border border-emerald-200">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span title={`SHA-256 HMAC: ${c.data_hash}`}>
-                  Hash: {c.data_hash ? c.data_hash.substring(0, 10) + '...' : 'Tervalidasi'}
-                </span>
-              </div>
               <span className="text-gray-400 text-[10px]">ID: {c.id}</span>
+              <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-semibold">Tersimpan Aman</span>
             </div>
           </div>
         ))}
@@ -584,7 +597,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
                 <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 text-xs text-purple-900 flex items-start space-x-2">
                   <CheckCircle2 className="w-4 h-4 text-[#3E0F8D] shrink-0 mt-0.5" />
                   <p>
-                    Data calon konselor diamankan dengan Hashing Data SHA-256 HMAC dan disimpan ke Database BOAS.
+                    Data calon konselor disimpan dengan aman ke Database BOAS.
                   </p>
                 </div>
 
@@ -619,7 +632,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
                         Sinkronisasi Rekrutmen Google Form Konselor
                       </h4>
                       <p className="text-xs text-purple-900/80 mt-1 leading-relaxed">
-                        Tarik berkas pendaftaran calon konselor masuk terbaru secara otomatis dari Google Forms / Google Sheets ke database calon konselor BOAS dengan verifikasi integritas kriptografi SHA-256 HMAC.
+                        Tarik berkas pendaftaran calon konselor masuk terbaru secara otomatis dari Google Forms / Google Sheets ke database calon konselor BOAS.
                       </p>
                     </div>
                   </div>
@@ -655,7 +668,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
                     <div>
                       <p className="text-xs font-bold text-blue-900">Menghubungi Google Form API...</p>
                       <p className="text-[11px] text-blue-700">
-                        Memproses sinkronisasi respon formulir calon konselor dan menghitung verifikasi hash SHA-256.
+                        Memproses sinkronisasi respon formulir calon konselor ke database.
                       </p>
                     </div>
                   </div>
@@ -694,16 +707,10 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
                           <span className="font-semibold text-gray-500">Pengalaman:</span>
                           <span className="text-gray-800">{fetchNotification.data.pengalaman}</span>
                         </div>
-                        <div className="flex justify-between border-b border-gray-100 pb-1">
+                        <div className="flex justify-between pt-1">
                           <span className="font-semibold text-gray-500">Status Seleksi:</span>
                           <span className="font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
                             {fetchNotification.data.status_seleksi}
-                          </span>
-                        </div>
-                        <div className="flex justify-between pt-1">
-                          <span className="font-semibold text-gray-500">SHA-256 HMAC:</span>
-                          <span className="font-mono text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-                            {fetchNotification.data.data_hash ? fetchNotification.data.data_hash.substring(0, 16) + '...' : 'Tervalidasi'}
                           </span>
                         </div>
                       </div>
@@ -769,6 +776,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
         title="Arsipkan Calon Konselor"
         itemName={archiveTarget?.nama || ''}
         module="BOAS"
+        category="Calon Konselor"
         onClose={() => setArchiveTarget(null)}
         onConfirm={async (reason) => {
           if (archiveTarget) {
@@ -777,6 +785,30 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
           }
         }}
       />
+
+      {/* Delete Permanent Confirmation Modal (Admin BOAS Only) */}
+      {deleteTarget && (
+        <DeleteConfirmModal
+          isOpen={true}
+          title="Hapus Permanen Calon Konselor"
+          itemName={deleteTarget.nama}
+          module="BOAS"
+          category="Calon Konselor"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={async (reason) => {
+            if (onPermanentDelete) {
+              setIsDeletingPermanent(true);
+              try {
+                await onPermanentDelete(deleteTarget.id, reason);
+              } finally {
+                setIsDeletingPermanent(false);
+                setDeleteTarget(null);
+              }
+            }
+          }}
+          isLoading={isDeletingPermanent}
+        />
+      )}
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 
-const SYSTEM_SALT = process.env.HIPAA_SALT || 'boas-ruth-hipaa-secure-salt-2026';
+const SYSTEM_SALT = process.env.SYSTEM_SALT || process.env.SECURITY_SALT || 'boas-ruth-secure-salt-2026';
 
 /**
  * Computes a deterministic SHA-256 hash of any record for tamper-evidence
@@ -32,7 +32,7 @@ export function verifyRecordHash(data: Record<string, unknown>): boolean {
 /**
  * Encrypts a database snapshot using AES-256-GCM
  */
-export function encryptDatabaseSnapshot(payload: object, passphrase = 'boas-ruth-hipaa-backup-key') {
+export function encryptDatabaseSnapshot(payload: object, passphrase = 'boas-ruth-backup-key') {
   const serialized = JSON.stringify(payload);
   const iv = crypto.randomBytes(16);
   const key = crypto.scryptSync(passphrase, SYSTEM_SALT, 32);
@@ -64,7 +64,7 @@ export function decryptDatabaseSnapshot(
     authTag: string;
     encryptedData: string;
   },
-  passphrase = 'boas-ruth-hipaa-backup-key'
+  passphrase = 'boas-ruth-backup-key'
 ) {
   const iv = Buffer.from(backupPackage.iv, 'hex');
   const authTag = Buffer.from(backupPackage.authTag, 'hex');

@@ -46,20 +46,20 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
         {/* Search Bar Input */}
         <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             id={searchId}
             type="text"
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={searchPlaceholder}
-            className="w-full pl-10 pr-9 py-2.5 bg-gray-50 hover:bg-gray-100/70 focus:bg-white border border-gray-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#9564DD] focus:border-[#9564DD] transition-all shadow-2xs"
+            className="w-full pl-10 pr-9 py-2.5 bg-white focus:bg-white border border-slate-200 rounded-xl text-xs sm:text-sm font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3E0F8D]/20 focus:border-[#3E0F8D] transition-all shadow-xs"
           />
           {searchTerm && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 rounded-full transition-colors cursor-pointer"
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded-full transition-colors cursor-pointer"
               title="Hapus kata kunci"
             >
               <X className="w-3.5 h-3.5" />
@@ -72,16 +72,16 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
           <button
             type="button"
             onClick={() => setIsOpen(!isOpen)}
-            className={`flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer shadow-2xs shrink-0 ${
+            className={`flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border transition-all cursor-pointer shadow-xs shrink-0 ${
               isOpen || activeFiltersCount > 0
-                ? 'bg-[#3E0F8D] text-white border-[#3E0F8D] hover:bg-[#28095E]'
-                : 'bg-white text-gray-700 hover:bg-gray-50 border-gray-200'
+                ? 'bg-[#3E0F8D] text-white border-[#3E0F8D] hover:bg-[#340b77]'
+                : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'
             }`}
           >
-            <SlidersHorizontal className={`w-4 h-4 ${isOpen || activeFiltersCount > 0 ? 'text-[#E4DA72]' : 'text-gray-500'}`} />
+            <SlidersHorizontal className={`w-4 h-4 ${isOpen || activeFiltersCount > 0 ? 'text-[#E4DA72]' : 'text-slate-400'}`} />
             <span>Filter</span>
             {activeFiltersCount > 0 && (
-              <span className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[#E4DA72] text-[#3E0F8D]">
+              <span className="ml-1 px-1.5 py-0.5 rounded-md text-[11px] font-bold bg-white/20 text-white">
                 {activeFiltersCount}
               </span>
             )}
@@ -94,12 +94,12 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
 
       {/* Active Filter Chips (if any) */}
       {activeFilterChips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          <span className="text-[11px] font-bold text-gray-500 mr-1">Filter Aktif:</span>
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span className="text-[11px] font-medium text-slate-400 mr-1">Filter Aktif:</span>
           {activeFilterChips.map((chip) => (
             <span
               key={chip.key}
-              className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-purple-50 text-[#3E0F8D] border border-purple-200 text-xs font-semibold shadow-2xs"
+              className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium"
             >
               <span>{chip.label}</span>
               <button
@@ -117,7 +117,7 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
             <button
               type="button"
               onClick={onResetFilters}
-              className="text-[11px] text-purple-700 hover:text-purple-900 font-bold ml-1 hover:underline cursor-pointer"
+              className="text-[11px] text-slate-500 hover:text-slate-800 font-medium ml-1 underline underline-offset-2 cursor-pointer transition-colors"
             >
               Reset Semua
             </button>
@@ -125,9 +125,9 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
         </div>
       )}
 
-      {/* Expandable Filter Panel (Structured like YouTube Search Filters in reference) */}
+      {/* Expandable Filter Panel */}
       {isOpen && children && (
-        <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4 animate-in fade-in slide-in-from-top-2 duration-150">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 animate-in fade-in slide-in-from-top-2 duration-150">
           {/* Header with Title and Close (X) Button */}
           <div className="flex items-center justify-between pb-3 border-b border-gray-100">
             <div className="flex items-center space-x-2">
@@ -182,12 +182,11 @@ export interface FilterColumnProps {
 
 export const FilterColumn: React.FC<FilterColumnProps> = ({ title, children }) => {
   return (
-    <div className="space-y-3">
-      {/* Uppercase Heading with underline divider matching reference design */}
-      <h4 className="text-xs font-black tracking-wider uppercase text-gray-800 pb-2 border-b-2 border-gray-200">
+    <div className="space-y-2.5">
+      <h4 className="text-[11px] font-bold tracking-wider uppercase text-slate-500 pb-1.5 border-b border-slate-200">
         {title}
       </h4>
-      <div className="space-y-2.5">{children}</div>
+      <div className="space-y-2">{children}</div>
     </div>
   );
 };
@@ -209,10 +208,11 @@ export const FilterSelect: React.FC<FilterSelectProps> = ({
   options,
   placeholder,
 }) => {
+  const isSelected = value && value !== 'ALL' && value !== '';
   return (
     <div className="space-y-1">
       {label && (
-        <label className="block text-[11px] font-semibold text-gray-600">
+        <label className="block text-[11px] font-medium text-slate-500">
           {label}
         </label>
       )}
@@ -221,10 +221,10 @@ export const FilterSelect: React.FC<FilterSelectProps> = ({
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className={`w-full py-2 px-3 bg-gray-50 hover:bg-gray-100/80 focus:bg-white border rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#9564DD] transition-all cursor-pointer ${
-            value && value !== 'ALL' && value !== ''
-              ? 'border-purple-300 font-bold text-[#3E0F8D] bg-purple-50/40'
-              : 'border-gray-200 text-gray-700'
+          className={`w-full py-2 px-2.5 bg-white border rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#3E0F8D]/20 transition-all cursor-pointer ${
+            isSelected
+              ? 'border-[#3E0F8D] font-semibold text-[#3E0F8D] bg-purple-50/20'
+              : 'border-slate-200 text-slate-700 hover:border-slate-300'
           }`}
         >
           {placeholder && <option value="ALL">{placeholder}</option>}

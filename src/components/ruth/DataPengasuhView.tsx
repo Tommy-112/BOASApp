@@ -8,18 +8,17 @@ import {
   ShieldCheck, 
   Phone, 
   Mail, 
-  Award, 
-  CheckCircle2, 
   X,
   AlertCircle,
   Clock,
-  RefreshCw,
-  Baby
+  Baby,
+  Trash2
 } from 'lucide-react';
 import { DataPengasuh, JadwalPengasuh } from '../../types';
 import { maskPHI, maskPhone, maskEmail } from '../../utils/formatters';
 import { computePengasuhHoursSummary } from '../../utils/shiftCoverage';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
+import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface DataPengasuhViewProps {
@@ -28,8 +27,10 @@ interface DataPengasuhViewProps {
   onAdd: (item: Omit<DataPengasuh, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<DataPengasuh>) => Promise<void>;
   onDelete: (id: string, reason?: string) => Promise<void>;
+  onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
+  canDelete?: boolean;
 }
 
 export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
@@ -38,8 +39,10 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
   onAdd,
   onEdit,
   onDelete,
+  onPermanentDelete,
   isMaskedPHI,
   canEdit,
+  canDelete = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
@@ -48,24 +51,17 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
 
   // Modal State
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [isDeletingPermanent, setIsDeletingPermanent] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DataPengasuh | null>(null);
   const [formData, setFormData] = useState({
     nama: '',
     tipe: 'Tetap' as DataPengasuh['tipe'],
     status: 'Aktif' as DataPengasuh['status'],
-    is_trained: true,
-    training_status: 'Sudah Ditraining',
-    jam_manual: 0,
     email: '',
     no_wa: '',
   });
-
-  // Live automatic schedule hours for the currently typed/selected pengasuh in the modal
-  const modalHoursSummary = computePengasuhHoursSummary(
-    { nama: formData.nama, jam_manual: formData.jam_manual },
-    jadwalList
-  );
 
   const openAddModal = () => {
     setEditingItem(null);
@@ -73,9 +69,6 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
       nama: '',
       tipe: 'Tetap',
       status: 'Aktif',
-      is_trained: true,
-      training_status: 'Sudah Ditraining',
-      jam_manual: 0,
       email: '',
       no_wa: '',
     });
@@ -84,14 +77,10 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
 
   const openEditModal = (item: DataPengasuh) => {
     setEditingItem(item);
-    const isTrained = item.is_trained !== undefined ? Boolean(item.is_trained) : (item.training_status !== 'Belum Ditraining');
     setFormData({
       nama: item.nama,
       tipe: item.tipe,
       status: item.status,
-      is_trained: isTrained,
-      training_status: item.training_status || (isTrained ? 'Sudah Ditraining' : 'Belum Ditraining'),
-      jam_manual: Number(item.jam_manual || 0),
       email: item.email,
       no_wa: item.no_wa,
     });
@@ -102,23 +91,14 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
     e.preventDefault();
     if (!formData.nama.trim()) return;
 
-    const currentSummary = computePengasuhHoursSummary(
-      { nama: formData.nama, jam_manual: Number(formData.jam_manual || 0) },
-      jadwalList
-    );
-
     const payload = {
       ...formData,
-      jam_manual: Number(formData.jam_manual || 0),
-      total_jam_asuh: currentSummary.totalHours,
-      is_trained: Boolean(formData.is_trained),
-      training_status: formData.is_trained ? 'Sudah Ditraining' : 'Belum Ditraining',
     };
 
     if (editingItem) {
       await onEdit(editingItem.id, payload);
     } else {
-      await onAdd(payload);
+      await onAdd(payload as any);
     }
     setIsModalOpen(false);
   };
@@ -272,7 +252,7 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
           <div
             key={p.id}
             id={`pengasuh-card-${p.id}`}
-            className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
+            className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 hover:border-slate-300 transition-all flex flex-col justify-between"
           >
             <div>
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -291,17 +271,6 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
                       <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${getStatusBadge(p.status)}`}>
                         {p.status}
                       </span>
-                      {p.is_trained !== false && p.training_status !== 'Belum Ditraining' ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 flex items-center space-x-1">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600 inline mr-0.5" />
-                          <span>Sudah Ditraining</span>
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 flex items-center space-x-1">
-                          <AlertCircle className="w-3 h-3 text-amber-600 inline mr-0.5" />
-                          <span>Belum Ditraining</span>
-                        </span>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -311,7 +280,7 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
                     <button
                       id={`edit-pengasuh-${p.id}`}
                       onClick={() => openEditModal(p)}
-                      title="Edit Data & Jam Asuhan Pengasuh"
+                      title="Edit Data Pengasuh"
                       className="p-1.5 text-gray-500 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
                     >
                       <Edit3 className="w-4 h-4" />
@@ -324,11 +293,21 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
                     >
                       <Archive className="w-4 h-4" />
                     </button>
+                    {canDelete && (
+                      <button
+                        id={`delete-pengasuh-${p.id}`}
+                        onClick={() => setDeleteTarget({ id: p.id, nama: p.nama })}
+                        title="Hapus Permanen Data Pengasuh (Admin RUTH Only)"
+                        className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* Total Jam Mengasuh Bayi Box (Automatic from Schedule + Manual Input) */}
+              {/* Total Jam Mengasuh Bayi Box (Automatic from Schedule) */}
               <div className="mt-4 p-3 bg-purple-50/70 rounded-xl border border-purple-200 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-extrabold text-[#3E0F8D] flex items-center space-x-1.5">
@@ -336,7 +315,7 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
                     <span>Total Jam Mengasuh Bayi:</span>
                   </span>
                   <span className="text-sm font-black text-[#3E0F8D] bg-white px-2.5 py-0.5 rounded-lg border border-purple-200 shadow-2xs font-mono">
-                    {hrsSummary.totalHours} Jam
+                    {hrsSummary.scheduledHours} Jam
                   </span>
                 </div>
 
@@ -344,11 +323,6 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
                   <span>
                     Otomatis Jadwal: <strong className="text-[#3E0F8D]">{hrsSummary.scheduledHours} Jam</strong> ({hrsSummary.shiftsCount} Shift)
                   </span>
-                  {hrsSummary.manualHours !== 0 && (
-                    <span className="text-purple-800 font-semibold">
-                      Input Manual: {hrsSummary.manualHours > 0 ? `+${hrsSummary.manualHours}` : hrsSummary.manualHours} Jam
-                    </span>
-                  )}
                 </div>
 
                 {hrsSummary.babiesCared.length > 0 && (
@@ -373,15 +347,10 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
               </div>
             </div>
 
-            {/* Cryptographic Hash */}
+            {/* Card Footer */}
             <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
-              <div className="flex items-center space-x-1.5 text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md font-mono border border-emerald-200">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span title={`SHA-256 HMAC: ${p.data_hash}`}>
-                  Hash: {p.data_hash ? p.data_hash.substring(0, 10) + '...' : 'Tervalidasi'}
-                </span>
-              </div>
               <span className="text-gray-400 text-[10px]">ID: {p.id}</span>
+              <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-semibold">Aktif Terdaftar</span>
             </div>
           </div>
           );
@@ -403,7 +372,7 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
               <div className="flex items-center space-x-2">
                 <Users className="w-5 h-5 text-[#E4DA72]" />
                 <h3 className="font-bold text-base">
-                  {editingItem ? 'Edit Data & Jam Asuhan Pengasuh' : 'Masukan Data Pengasuh'}
+                  {editingItem ? 'Edit Data Pengasuh' : 'Masukan Data Pengasuh'}
                 </h3>
               </div>
               <button
@@ -476,133 +445,17 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
                 </div>
               </div>
 
-              {/* Total Jam Mengasuh Bayi (Automatic from Schedule + Manual Input) */}
-              <div className="bg-purple-50/80 border border-purple-200 rounded-xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-1.5">
-                    <Clock className="w-4 h-4 text-[#3E0F8D]" />
-                    <label className="text-xs font-extrabold text-[#3E0F8D]">
-                      Total Jam Mengasuh Bayi (Otomatis Jadwal & Input Manual)
-                    </label>
-                  </div>
-                  {formData.jam_manual !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, jam_manual: 0 })}
-                      className="inline-flex items-center space-x-1 text-[10px] font-bold text-[#3E0F8D] bg-white hover:bg-purple-100 px-2 py-0.5 rounded-md border border-purple-200 transition-colors cursor-pointer"
-                    >
-                      <RefreshCw className="w-2.5 h-2.5" />
-                      <span>Sinkron Murni Jadwal ({modalHoursSummary.scheduledHours} Jam)</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="p-2.5 bg-white rounded-lg border border-purple-100 flex items-center justify-between text-xs">
-                  <span className="text-gray-600">
-                    Data Otomatis dari Jadwal Shift ({modalHoursSummary.shiftsCount} Shift):
-                  </span>
-                  <span className="font-black text-[#3E0F8D] font-mono">
-                    {modalHoursSummary.scheduledHours} Jam
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      Input Total Jam Mengasuh (Jam)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={modalHoursSummary.totalHours}
-                      onChange={(e) => {
-                        const desiredTotal = parseFloat(e.target.value);
-                        if (isNaN(desiredTotal)) {
-                          setFormData({ ...formData, jam_manual: -modalHoursSummary.scheduledHours });
-                        } else {
-                          const newManual = Number((desiredTotal - modalHoursSummary.scheduledHours).toFixed(1));
-                          setFormData({ ...formData, jam_manual: newManual });
-                        }
-                      }}
-                      className="w-full px-3 py-1.5 bg-white border border-purple-300 rounded-lg text-sm font-black text-[#3E0F8D] font-mono focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
-                    />
-                    <span className="text-[10px] text-gray-500 block mt-0.5">
-                      Dapat diketik langsung atau otomatis bertambah saat jadwal baru dibuat.
-                    </span>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      Jam Tambahan / Manual (di Luar Jadwal)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={formData.jam_manual}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        setFormData({ ...formData, jam_manual: isNaN(val) ? 0 : val });
-                      }}
-                      className="w-full px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-sm font-semibold text-gray-800 font-mono focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
-                    />
-                    <span className="text-[10px] text-gray-500 block mt-0.5">
-                      Jam riwayat sebelumnya yang ditambahkan ke jadwal otomatis.
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Status Pelatihan Pengasuh (Is this pengasuh trained yet?) */}
-              <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-3.5 space-y-2">
-                <div className="flex items-center space-x-2">
-                  <Award className="w-4 h-4 text-[#3E0F8D]" />
-                  <label className="text-xs font-extrabold text-[#3E0F8D]">
-                    Status Pelatihan Pengasuhan (Is Pengasuh Trained Yet?) *
-                  </label>
-                </div>
-                <p className="text-[11px] text-gray-600">
-                  Tentukan apakah pengasuh/volunteer ini telah lulus pelatihan standar asuhan bayi RUTH.
-                </p>
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setFormData({ ...formData, is_trained: true, training_status: 'Sudah Ditraining' })}
-                    className={`flex items-center justify-center space-x-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all border ${
-                      formData.is_trained
-                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Sudah Ditraining</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormData({ ...formData, is_trained: false, training_status: 'Belum Ditraining' })}
-                    className={`flex items-center justify-center space-x-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all border ${
-                      !formData.is_trained
-                        ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
-                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                    }`}
-                  >
-                    <AlertCircle className="w-3.5 h-3.5" />
-                    <span>Belum Ditraining</span>
-                  </button>
-                </div>
-              </div>
-
               <div className="flex items-center justify-end space-x-3 pt-3 border-t border-gray-100">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border border-gray-300 text-gray-700 rounded-xl text-sm font-semibold hover:bg-gray-50"
+                  className="px-4 py-2 border border-gray-300 text-gray-700 rounded-xl text-sm font-semibold hover:bg-gray-50 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white rounded-xl text-sm font-semibold shadow-sm transition-all"
+                  className="px-5 py-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white rounded-xl text-sm font-semibold shadow-sm transition-all cursor-pointer"
                 >
                   {editingItem ? 'Simpan Perubahan' : 'Input ke Database RUTH'}
                 </button>
@@ -625,6 +478,30 @@ export const DataPengasuhView: React.FC<DataPengasuhViewProps> = ({
             await onDelete(archiveTarget.id, reason);
             setArchiveTarget(null);
           }}
+        />
+      )}
+
+      {/* Delete Permanent Confirmation Modal (Admin Only) */}
+      {deleteTarget && (
+        <DeleteConfirmModal
+          isOpen={true}
+          title="Hapus Permanen Data Pengasuh"
+          itemName={deleteTarget.nama}
+          module="RUTH"
+          category="Data Pengasuh"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={async (reason) => {
+            if (onPermanentDelete) {
+              setIsDeletingPermanent(true);
+              try {
+                await onPermanentDelete(deleteTarget.id, reason);
+              } finally {
+                setIsDeletingPermanent(false);
+                setDeleteTarget(null);
+              }
+            }
+          }}
+          isLoading={isDeletingPermanent}
         />
       )}
     </div>

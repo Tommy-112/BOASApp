@@ -321,7 +321,7 @@ export function exportAuditLogsToPdf({
     doc.setFontSize(7);
     doc.setTextColor(140, 140, 140);
     doc.text(
-      'Dokumen Resmi & Rahasia • Sistem Informasi Terpadu Yayasan BOAS & RUTH • Immutable Audit Log (SHA-256 Validated)',
+      'Dokumen Resmi & Rahasia • Sistem Informasi Terpadu Yayasan BOAS & RUTH • Log Audit Terverifikasi',
       margin,
       footerY
     );

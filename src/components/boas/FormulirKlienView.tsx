@@ -23,11 +23,13 @@ import {
   Briefcase,
   Calendar,
   Layers,
-  Sparkles
+  Sparkles,
+  Trash2
 } from 'lucide-react';
 import { FormulirKlien } from '../../types';
 import { formatDate, maskPHI, maskPhone, maskEmail } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
+import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface FormulirKlienViewProps {
@@ -35,10 +37,12 @@ interface FormulirKlienViewProps {
   onAdd: (item: Omit<FormulirKlien, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<FormulirKlien>) => Promise<void>;
   onDelete: (id: string, reason?: string) => Promise<void>;
+  onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   onSyncGForm: () => Promise<{ success: boolean; pulledCount: number }>;
   onScheduleClient?: (klien: FormulirKlien) => void;
   isMaskedPHI: boolean;
   canEdit: boolean;
+  canDelete?: boolean;
 }
 
 export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
@@ -46,10 +50,12 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
   onAdd,
   onEdit,
   onDelete,
+  onPermanentDelete,
   onSyncGForm,
   onScheduleClient,
   isMaskedPHI,
   canEdit,
+  canDelete = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
@@ -63,6 +69,8 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
 
   // Modal State
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [isDeletingPermanent, setIsDeletingPermanent] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<FormulirKlien | null>(null);
   const [inputMethod, setInputMethod] = useState<'manual' | 'gform'>('manual');
@@ -589,6 +597,16 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                       >
                         <Archive className="w-4 h-4" />
                       </button>
+                      {canDelete && (
+                        <button
+                          id={`delete-daftar-${d.id}`}
+                          onClick={() => setDeleteTarget({ id: d.id, nama: d.nama_lengkap })}
+                          title="Hapus Permanen Berkas Formulir (Admin BOAS Only)"
+                          className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -626,11 +644,9 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                   </div>
                 )}
 
-                <div className="flex items-center space-x-1.5 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md font-mono text-[11px] border border-emerald-200">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span title={`SHA-256 HMAC: ${d.data_hash}`}>
-                    Hash: {d.data_hash ? d.data_hash.substring(0, 10) + '...' : 'Tervalidasi'}
-                  </span>
+                <div className="flex items-center space-x-1.5 text-purple-700 bg-purple-50 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-purple-200">
+                  <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
+                  <span>Tersimpan Aman</span>
                 </div>
               </div>
 
@@ -1439,6 +1455,30 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
             await onDelete(archiveTarget.id, reason);
             setArchiveTarget(null);
           }}
+        />
+      )}
+
+      {/* Delete Permanent Confirmation Modal (Admin BOAS Only) */}
+      {deleteTarget && (
+        <DeleteConfirmModal
+          isOpen={true}
+          title="Hapus Permanen Berkas Formulir"
+          itemName={deleteTarget.nama}
+          module="BOAS"
+          category="Formulir Klien"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={async (reason) => {
+            if (onPermanentDelete) {
+              setIsDeletingPermanent(true);
+              try {
+                await onPermanentDelete(deleteTarget.id, reason);
+              } finally {
+                setIsDeletingPermanent(false);
+                setDeleteTarget(null);
+              }
+            }
+          }}
+          isLoading={isDeletingPermanent}
         />
       )}
     </div>

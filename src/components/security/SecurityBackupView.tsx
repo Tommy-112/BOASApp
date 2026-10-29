@@ -30,7 +30,7 @@ import {
   Building2,
   ShieldAlert
 } from 'lucide-react';
-import { UserRole, DBDATAGRAM_RELATIONS, UserAccount, PasswordResetRequest, AppMode } from '../../types';
+import { UserRole, DBDATAGRAM_RELATIONS, UserAccount, PasswordResetRequest, AppMode, UserPermissions } from '../../types';
 import { DBDATAGRAM_TABLES, generateSqlDdlSchema } from '../../schema/dbdiagram';
 import { formatDate } from '../../utils/formatters';
 
@@ -70,9 +70,6 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
   const [backupResult, setBackupResult] = useState<any | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
 
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [verifyResult, setVerifyResult] = useState<any | null>(null);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
 
   const [restorePassphrase, setRestorePassphrase] = useState('BoasRuthSecurePass2026!');
   const [restorePayload, setRestorePayload] = useState('');
@@ -94,6 +91,13 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
   const [showDirectPassword, setShowDirectPassword] = useState(false);
   const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
   const [isDeletingUser, setIsDeletingUser] = useState(false);
+
+  // Manage Access State (Head Admin only)
+  const [userToManageAccess, setUserToManageAccess] = useState<UserAccount | null>(null);
+  const [isManageAccessModalOpen, setIsManageAccessModalOpen] = useState(false);
+  const [managedRole, setManagedRole] = useState<UserRole>('counselor_boas');
+  const [managedPermissions, setManagedPermissions] = useState<UserPermissions>({});
+  const [isSavingAccess, setIsSavingAccess] = useState(false);
 
   // New Account Form State
   const [newUserData, setNewUserData] = useState({
@@ -146,21 +150,6 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
       showToast?.('Gagal membuat backup.', 'error');
     } finally {
       setIsBackingUp(false);
-    }
-  };
-
-  const handleVerifyIntegrity = async () => {
-    setIsVerifying(true);
-    setVerifyError(null);
-    try {
-      const res = await onVerifyIntegrity();
-      setVerifyResult(res);
-      showToast?.('Audit integritas SHA-256 HMAC selesai: 100% Valid!', 'success');
-    } catch (err: any) {
-      setVerifyError('Gagal verifikasi integritas: ' + (err.message || 'Terjadi kesalahan sistem'));
-      showToast?.('Gagal memverifikasi integritas data.', 'error');
-    } finally {
-      setIsVerifying(false);
     }
   };
 
@@ -370,6 +359,51 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
     }
   };
 
+  const handleOpenManageAccess = (user: UserAccount) => {
+    setUserToManageAccess(user);
+    setManagedRole(user.role);
+    const isTargetAdmin = user.role === 'admin';
+    setManagedPermissions({
+      can_view_audit_trail: user.permissions?.can_view_audit_trail ?? isTargetAdmin,
+      can_create_account: user.permissions?.can_create_account ?? isTargetAdmin,
+      can_reset_password: user.permissions?.can_reset_password ?? isTargetAdmin,
+      can_manage_backup: user.permissions?.can_manage_backup ?? isTargetAdmin,
+      can_delete_account: user.permissions?.can_delete_account ?? isTargetAdmin,
+    });
+    setIsManageAccessModalOpen(true);
+  };
+
+  const handleSaveManageAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userToManageAccess) return;
+    setIsSavingAccess(true);
+    try {
+      const res = await fetch(`/api/auth/users/${userToManageAccess.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role: managedRole,
+          permissions: managedPermissions,
+          actor: currentUser,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal memperbarui hak akses pengguna.');
+      }
+      showToast?.(data.message || `Hak akses untuk ${userToManageAccess.name} berhasil diperbarui.`, 'success');
+      if (onRefreshUsers) {
+        await onRefreshUsers();
+      }
+      setIsManageAccessModalOpen(false);
+      setUserToManageAccess(null);
+    } catch (err: any) {
+      showToast?.(err.message || 'Terjadi kesalahan saat menyimpan hak akses.', 'error');
+    } finally {
+      setIsSavingAccess(false);
+    }
+  };
+
   const filteredUsers = availableUsers.filter((u) => {
     if (userFilterMode === 'ALL') return true;
     return u.mode === userFilterMode;
@@ -389,7 +423,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
             </div>
             <p className="text-xs sm:text-sm text-gray-600 max-w-3xl">
               Pusat kendali privasi data rekam medis (BOAS), operasional pengasuhan anak (RUTH),
-              manajemen akun pengguna staf/konselor/pengasuh, audit integritas SHA-256 HMAC, dan snapshot cadangan terenkripsi AES-256-GCM.
+              manajemen akun pengguna staf/konselor/pengasuh, konfigurasi hak akses, dan snapshot cadangan terenkripsi AES-256-GCM.
             </p>
           </div>
 
@@ -459,55 +493,6 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
       {/* ========================================================================= */}
       {currentSubTab === 'security' && (
         <div className="space-y-6">
-          {/* Integrity Validation Banner */}
-          <div className="bg-white p-6 rounded-2xl shadow-xs border border-gray-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-sm font-bold text-gray-900 flex items-center space-x-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>Pemeriksaan Integritas Kriptografis (SHA-256 HMAC)</span>
-              </h3>
-              <p className="text-xs text-gray-500 mt-1">
-                Memvalidasi tanda tangan kriptografis setiap record rekam medis konseling dan pengasuhan anak untuk membuktikan bahwa tidak terjadi manipulasi data.
-              </p>
-            </div>
-            <button
-              id="btn-verify-integrity"
-              onClick={handleVerifyIntegrity}
-              disabled={isVerifying}
-              className="flex items-center space-x-2 bg-[#9564DD] hover:bg-[#7b4ec2] text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-xs transition-all disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isVerifying ? 'animate-spin' : ''}`} />
-              <span>{isVerifying ? 'Memvalidasi...' : 'Audit Integritas SHA-256'}</span>
-            </button>
-          </div>
-
-          {verifyError && (
-            <div className="p-4 bg-red-50 border border-red-300 rounded-xl text-xs text-red-950 flex items-start space-x-3 animate-in fade-in">
-              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-sm text-red-900">Peringatan Verifikasi Integritas</p>
-                <p className="mt-0.5">{verifyError}</p>
-              </div>
-            </div>
-          )}
-          {verifyResult && (
-            <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-950 flex items-start space-x-3 animate-in fade-in">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-sm text-emerald-900">
-                  Audit Integritas Kriptografis Berhasil: 100% Tervalidasi
-                </p>
-                <p className="mt-0.5">
-                  Total entitas diperiksa: {verifyResult.totalRecords} record di seluruh tabel BOAS dan RUTH. 
-                  Tidak ada manipulasi data yang terdeteksi (Zero Tampered Records). Seluruh hash SHA-256 HMAC cocok dengan konten basis data.
-                </p>
-                <span className="text-[10px] text-emerald-700 block mt-1 font-mono">
-                  Waktu Audit: {new Date(verifyResult.timestamp).toLocaleString('id-ID')}
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* Main Dual Grid: Backup Generator & Restore Console */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Card 1: Encrypted Backup Generator */}
@@ -548,7 +533,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     <ul className="list-disc list-inside space-y-0.5 text-[11px]">
                       <li>Seluruh Database BOAS (Klien, Calon Konselor, Riwayat PHI, GForm)</li>
                       <li>Seluruh Database RUTH (Pengasuh, Bayi, Jadwal Shift)</li>
-                      <li>Audit Trail Log Aktivitas & Bukti Hashing SHA-256</li>
+                      <li>Audit Trail Log Aktivitas & Rekam Keamanan</li>
                     </ul>
                   </div>
                 </div>
@@ -865,15 +850,22 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
             </div>
 
             <div className="flex items-center space-x-3 shrink-0">
-              <button
-                type="button"
-                id="btn-open-create-account"
-                onClick={() => setIsCreateUserModalOpen(true)}
-                className="flex items-center space-x-1.5 px-4 py-2.5 bg-[#3E0F8D] hover:bg-[#28095E] text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4 text-[#E4DA72]" />
-                <span>Buat Akun Baru (BOAS / RUTH)</span>
-              </button>
+              {currentUser.role === 'admin' || Boolean(currentUser.permissions?.can_create_account) ? (
+                <button
+                  type="button"
+                  id="btn-open-create-account"
+                  onClick={() => setIsCreateUserModalOpen(true)}
+                  className="flex items-center space-x-1.5 px-4 py-2.5 bg-[#3E0F8D] hover:bg-[#28095E] text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4 text-[#E4DA72]" />
+                  <span>Buat Akun Baru (BOAS / RUTH)</span>
+                </button>
+              ) : (
+                <div className="px-3 py-2 bg-gray-100 text-gray-500 rounded-xl text-xs font-semibold border border-gray-200 flex items-center space-x-1.5">
+                  <Lock className="w-3.5 h-3.5 text-gray-400" />
+                  <span>Pembuatan Akun (Wewenang Head Admin)</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -947,7 +939,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
 
                     // Head Admin can delete normal admins (Both Admin BOAS & Admin RUTH) and other staff.
                     // Normal admin cannot delete Head Admin or other normal admins.
-                    const canDeleteThisUser = !isSelf && !isTargetHeadAdmin && (isHeadAdminUser || !isTargetNormalAdmin);
+                    const canDeleteThisUser = !isSelf && !isTargetHeadAdmin && (isHeadAdminUser || (Boolean(currentUser.permissions?.can_delete_account) && !isTargetNormalAdmin));
 
                     return (
                       <tr key={user.id} className="hover:bg-purple-50/30 transition-colors">
@@ -990,21 +982,45 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                         </td>
 
                         <td className="p-3.5">
-                          <span className="font-medium text-xs text-gray-700">
-                            {user.role === 'admin'
-                              ? 'Head Admin'
-                              : user.role === 'boas_counselor'
-                              ? 'Konselor BOAS'
-                              : user.role === 'counselor'
-                              ? 'Konselor (BOAS & RUTH)'
-                              : user.role === 'counselor_boas'
-                              ? 'Admin BOAS'
-                              : user.role === 'counselor_ruth'
-                              ? 'Admin RUTH'
-                              : user.role === 'ruth_coordinator'
-                              ? 'Koordinator Pengasuh / Relawan'
-                              : user.role}
-                          </span>
+                          <div>
+                            <span className="font-medium text-xs text-gray-700">
+                              {user.role === 'admin'
+                                ? 'Head Admin'
+                                : user.role === 'boas_counselor'
+                                ? 'Konselor BOAS'
+                                : user.role === 'counselor'
+                                ? 'Konselor (BOAS & RUTH)'
+                                : user.role === 'counselor_boas'
+                                ? 'Admin BOAS'
+                                : user.role === 'counselor_ruth'
+                                ? 'Admin RUTH'
+                                : user.role === 'ruth_coordinator'
+                                ? 'Koordinator Pengasuh / Relawan'
+                                : user.role}
+                            </span>
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {user.permissions?.can_view_audit_trail && (
+                                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  + Audit Trail
+                                </span>
+                              )}
+                              {user.permissions?.can_create_account && (
+                                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                                  + Buat Akun
+                                </span>
+                              )}
+                              {user.permissions?.can_reset_password && (
+                                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                                  + Reset Pass
+                                </span>
+                              )}
+                              {user.permissions?.can_manage_backup && (
+                                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                  + Backup
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
 
                         <td className="p-3.5 text-gray-600">
@@ -1017,8 +1033,20 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
 
                         <td className="p-3.5 text-right">
                           <div className="flex items-center justify-end space-x-1.5">
+                            {isHeadAdminUser && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenManageAccess(user)}
+                                title="Kelola Peran & Wewenang Hak Akses Akun"
+                                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-lg text-[11px] font-bold border border-amber-300 transition-colors flex items-center space-x-1 cursor-pointer"
+                              >
+                                <Sliders className="w-3 h-3 text-amber-700" />
+                                <span>Kelola Akses</span>
+                              </button>
+                            )}
+
                             {(() => {
-                              const canResetThisUser = !isTargetHeadAdmin || currentUser.role === 'admin';
+                              const canResetThisUser = isHeadAdminUser || (!isTargetHeadAdmin && Boolean(currentUser.permissions?.can_reset_password));
                               return canResetThisUser ? (
                                 <button
                                   type="button"
@@ -1035,7 +1063,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                                 </button>
                               ) : (
                                 <span
-                                  title="Hanya Head Admin yang dapat mereset password akun Head Admin"
+                                  title={isTargetHeadAdmin ? 'Hanya Head Admin yang dapat mereset password akun Head Admin' : 'Wewenang reset password dibatasi Head Admin'}
                                   className="px-2.5 py-1 bg-gray-100 text-gray-400 rounded-lg text-[11px] font-semibold border border-gray-200 flex items-center space-x-1 cursor-not-allowed select-none"
                                 >
                                   <Lock className="w-3 h-3 text-gray-400" />
@@ -1752,6 +1780,276 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                 <span>{isDeletingUser ? 'Menghapus...' : 'Ya, Hapus Akun'}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 4: KELOLA PERAN & HAK AKSES PENGGUNA (HEAD ADMIN ONLY)              */}
+      {/* ========================================================================= */}
+      {isManageAccessModalOpen && userToManageAccess && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-amber-300 animate-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col">
+            <div className="flex items-start justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center space-x-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold">
+                  <Sliders className="w-5 h-5 text-amber-800" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-gray-900 leading-tight">
+                    Kelola Peran & Hak Akses Akun
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Akun: <strong>@{userToManageAccess.username}</strong> ({userToManageAccess.name})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsManageAccessModalOpen(false);
+                  setUserToManageAccess(null);
+                }}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveManageAccess} className="py-4 space-y-4 text-xs overflow-y-auto flex-1 pr-1">
+              {/* User Identity Preview */}
+              <div className="p-3 bg-purple-50/60 rounded-xl border border-purple-100 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] text-gray-500 font-semibold block uppercase">Nama Staf</span>
+                  <span className="font-bold text-gray-900">{userToManageAccess.name}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] text-gray-500 font-semibold block uppercase">Mode Yayasan</span>
+                  <span className="font-bold text-[#3E0F8D]">{userToManageAccess.mode === 'BOAS' ? 'BOAS (Konseling)' : 'RUTH (Pengasuhan)'}</span>
+                </div>
+              </div>
+
+              {/* Role Selection */}
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">
+                  Peran Utama Sistem (Role) *
+                </label>
+                <select
+                  value={managedRole}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as UserRole;
+                    setManagedRole(nextRole);
+                    if (nextRole === 'admin') {
+                      setManagedPermissions({
+                        can_view_audit_trail: true,
+                        can_create_account: true,
+                        can_reset_password: true,
+                        can_manage_backup: true,
+                        can_delete_account: true,
+                      });
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                >
+                  <option value="counselor_boas">Admin BOAS (Operasional & Penjadwalan Konseling)</option>
+                  <option value="counselor_ruth">Admin RUTH (Operasional & Penjadwalan Bayi/Pengasuh)</option>
+                  <option value="admin">Head Admin (Super Admin Akses Penuh)</option>
+                  <option value="boas_counselor">Konselor BOAS (Dashboard & Laporan Sesi Klinis)</option>
+                  <option value="counselor">Konselor (BOAS & RUTH)</option>
+                  <option value="ruth_coordinator">Koordinator Pengasuh / Relawan (RUTH)</option>
+                </select>
+              </div>
+
+              {/* Notice Banner */}
+              <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-950 text-[11px] space-y-1">
+                <p className="font-bold flex items-center space-x-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Kebijakan Default Akses Admin:</span>
+                </p>
+                <p className="text-amber-900 leading-relaxed">
+                  Secara default, Admin BOAS dan Admin RUTH difokuskan pada <strong>sistem penjadwalan & operasional</strong>. 
+                  Centang opsi di bawah ini jika Anda ingin memberikan wewenang administratif tambahan untuk akun ini.
+                </p>
+              </div>
+
+              {/* Granular Permissions Checkboxes */}
+              <div className="space-y-2.5 pt-1">
+                <span className="font-extrabold text-gray-800 text-xs block">
+                  Penugasan Hak Akses Khusus:
+                </span>
+
+                {/* 1. Audit Trail Access */}
+                <label className="flex items-start space-x-3 p-3 rounded-xl border border-gray-200 hover:bg-gray-50/80 cursor-pointer transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(managedPermissions.can_view_audit_trail)}
+                    onChange={(e) =>
+                      setManagedPermissions({
+                        ...managedPermissions,
+                        can_view_audit_trail: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 rounded text-[#3E0F8D] focus:ring-[#9564DD] w-4 h-4 cursor-pointer"
+                  />
+                  <div>
+                    <span className="font-bold text-gray-900 block leading-tight">
+                      Akses Modul Audit Trail
+                    </span>
+                    <span className="text-[11px] text-gray-500 leading-snug block mt-0.5">
+                      Mengizinkan pengguna ini untuk melihat log akses, riwayat aktivitas sistem, dan mengunduh berkas laporan audit.
+                    </span>
+                  </div>
+                </label>
+
+                {/* 2. Account Creation Access */}
+                <label className="flex items-start space-x-3 p-3 rounded-xl border border-gray-200 hover:bg-gray-50/80 cursor-pointer transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(managedPermissions.can_create_account)}
+                    onChange={(e) =>
+                      setManagedPermissions({
+                        ...managedPermissions,
+                        can_create_account: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 rounded text-[#3E0F8D] focus:ring-[#9564DD] w-4 h-4 cursor-pointer"
+                  />
+                  <div>
+                    <span className="font-bold text-gray-900 block leading-tight">
+                      Akses Pembuatan Akun Baru
+                    </span>
+                    <span className="text-[11px] text-gray-500 leading-snug block mt-0.5">
+                      Mengizinkan pendaftaran akun pengguna baru untuk staf konselor atau pengasuh.
+                    </span>
+                  </div>
+                </label>
+
+                {/* 3. Password Reset Access */}
+                <label className="flex items-start space-x-3 p-3 rounded-xl border border-gray-200 hover:bg-gray-50/80 cursor-pointer transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(managedPermissions.can_reset_password)}
+                    onChange={(e) =>
+                      setManagedPermissions({
+                        ...managedPermissions,
+                        can_reset_password: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 rounded text-[#3E0F8D] focus:ring-[#9564DD] w-4 h-4 cursor-pointer"
+                  />
+                  <div>
+                    <span className="font-bold text-gray-900 block leading-tight">
+                      Akses Reset Kata Sandi
+                    </span>
+                    <span className="text-[11px] text-gray-500 leading-snug block mt-0.5">
+                      Mengizinkan mereset password akun staf lain dan memproses tiket permohonan reset kata sandi.
+                    </span>
+                  </div>
+                </label>
+
+                {/* 4. Backup & Restore Access */}
+                <label className="flex items-start space-x-3 p-3 rounded-xl border border-gray-200 hover:bg-gray-50/80 cursor-pointer transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(managedPermissions.can_manage_backup)}
+                    onChange={(e) =>
+                      setManagedPermissions({
+                        ...managedPermissions,
+                        can_manage_backup: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 rounded text-[#3E0F8D] focus:ring-[#9564DD] w-4 h-4 cursor-pointer"
+                  />
+                  <div>
+                    <span className="font-bold text-gray-900 block leading-tight">
+                      Akses Kelola Cadangan Data (Backup & Restore)
+                    </span>
+                    <span className="text-[11px] text-gray-500 leading-snug block mt-0.5">
+                      Mengizinkan mengunduh file cadangan terenkripsi dan melakukan pemulihan basis data.
+                    </span>
+                  </div>
+                </label>
+
+                {/* 5. Delete Account Access */}
+                <label className="flex items-start space-x-3 p-3 rounded-xl border border-gray-200 hover:bg-gray-50/80 cursor-pointer transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(managedPermissions.can_delete_account)}
+                    onChange={(e) =>
+                      setManagedPermissions({
+                        ...managedPermissions,
+                        can_delete_account: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 rounded text-[#3E0F8D] focus:ring-[#9564DD] w-4 h-4 cursor-pointer"
+                  />
+                  <div>
+                    <span className="font-bold text-gray-900 block leading-tight">
+                      Akses Hapus Akun Pengguna
+                    </span>
+                    <span className="text-[11px] text-gray-500 leading-snug block mt-0.5">
+                      Mengizinkan menghapus akun staf atau konselor non-utama dari sistem.
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              {/* Quick Preset Buttons */}
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setManagedPermissions({
+                      can_view_audit_trail: false,
+                      can_create_account: false,
+                      can_reset_password: false,
+                      can_manage_backup: false,
+                      can_delete_account: false,
+                    })
+                  }
+                  className="text-[11px] text-purple-700 hover:underline font-bold"
+                >
+                  Reset ke Default (Hanya Jadwal)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setManagedPermissions({
+                      can_view_audit_trail: true,
+                      can_create_account: true,
+                      can_reset_password: true,
+                      can_manage_backup: true,
+                      can_delete_account: true,
+                    })
+                  }
+                  className="text-[11px] text-purple-700 hover:underline font-bold"
+                >
+                  Pilih Semua Wewenang
+                </button>
+              </div>
+
+              {/* Actions */}
+              <div className="pt-3 border-t border-gray-100 flex items-center justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsManageAccessModalOpen(false);
+                    setUserToManageAccess(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingAccess}
+                  className="flex items-center space-x-1.5 px-4 py-2 text-xs font-bold text-white bg-[#3E0F8D] hover:bg-[#28095E] rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-[#E4DA72]" />
+                  <span>{isSavingAccess ? 'Menyimpan...' : 'Simpan Perubahan Hak Akses'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -25,6 +25,7 @@ import {
 import { LaporanSesiKonseling, FolderKlien, PenjadwalanKlien, DaftarKonselor, UserAccount } from '../../types';
 import { formatDate, maskPHI } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
+import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { exportLogbookToPdf } from '../../utils/pdfExport';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
@@ -39,8 +40,10 @@ interface LaporanSesiKonselingViewProps {
   onAdd: (item: Omit<LaporanSesiKonseling, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<LaporanSesiKonseling>) => Promise<void>;
   onDelete: (id: string, reason?: string) => Promise<void>;
+  onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
+  canDelete?: boolean;
 }
 
 export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> = ({
@@ -54,10 +57,14 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
   onAdd,
   onEdit,
   onDelete,
+  onPermanentDelete,
   isMaskedPHI,
   canEdit,
+  canDelete = false,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [isDeletingPermanent, setIsDeletingPermanent] = useState(false);
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<FolderKlien | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterSesiLanjutan, setFilterSesiLanjutan] = useState<string>('ALL');
@@ -872,17 +879,27 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                         </button>
                         <button
                           onClick={() => setArchiveTarget({ id: r.id, nama: `Sesi ${r.inisial_klien}` })}
-                          className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                          className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
                           title="Arsipkan Catatan Sesi"
                         >
                           <Archive className="w-4 h-4" />
                         </button>
+                        {canDelete && (
+                          <button
+                            id={`delete-sesi-${r.id}`}
+                            onClick={() => setDeleteTarget({ id: r.id, nama: `Sesi ${r.inisial_klien}` })}
+                            className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                            title="Hapus Permanen Sesi (Admin BOAS Only)"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
 
                   {/* Sesi details */}
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs bg-gray-50 p-2.5 rounded-xl border border-gray-100">
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs bg-slate-50/70 p-2.5 rounded-xl border border-slate-100">
                     <div className="flex items-center space-x-1.5 text-gray-700">
                       <Calendar className="w-3.5 h-3.5 text-gray-400" />
                       <span>{formatDate(r.tanggal)}</span>
@@ -1238,6 +1255,30 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
             await onDelete(archiveTarget.id, reason);
             setArchiveTarget(null);
           }}
+        />
+      )}
+
+      {/* Delete Permanent Confirmation Modal (Admin BOAS Only) */}
+      {deleteTarget && (
+        <DeleteConfirmModal
+          isOpen={true}
+          title="Hapus Permanen Sesi Konseling"
+          itemName={deleteTarget.nama}
+          module="BOAS"
+          category="Laporan Sesi Konseling"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={async (reason) => {
+            if (onPermanentDelete) {
+              setIsDeletingPermanent(true);
+              try {
+                await onPermanentDelete(deleteTarget.id, reason);
+              } finally {
+                setIsDeletingPermanent(false);
+                setDeleteTarget(null);
+              }
+            }
+          }}
+          isLoading={isDeletingPermanent}
         />
       )}
 

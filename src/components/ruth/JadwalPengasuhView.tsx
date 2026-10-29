@@ -16,10 +16,10 @@ import {
   ChevronRight,
   ShieldCheck,
   Users,
-  Award,
   AlertTriangle,
   Moon,
-  Sun
+  Sun,
+  Trash2
 } from 'lucide-react';
 import { JadwalPengasuh, DataPengasuh, DataBayi } from '../../types';
 import { formatDate, maskPHI } from '../../utils/formatters';
@@ -32,6 +32,7 @@ import {
   Baby24HourCoverageResult
 } from '../../utils/shiftCoverage';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
+import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface JadwalPengasuhViewProps {
@@ -41,8 +42,10 @@ interface JadwalPengasuhViewProps {
   onAdd: (item: Omit<JadwalPengasuh, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<JadwalPengasuh>) => Promise<void>;
   onDelete: (id: string, reason?: string) => Promise<void>;
+  onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
+  canDelete?: boolean;
 }
 
 // Shift roster presets according to yayasan operational schedule
@@ -67,10 +70,14 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
   onAdd,
   onEdit,
   onDelete,
+  onPermanentDelete,
   isMaskedPHI,
   canEdit,
+  canDelete = false,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
+  const [isDeletingPermanent, setIsDeletingPermanent] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDate, setFilterDate] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
@@ -184,7 +191,6 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
         weekStartStr,
         data || []
       );
-      const isTrained = caregiver.is_trained !== false && caregiver.training_status !== 'Belum Ditraining';
       const hoursSummary = computePengasuhHoursSummary(caregiver, data || []);
 
       return {
@@ -194,7 +200,6 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
         trackerLevel: workCheck.trackerLevel,
         statusLabel: workCheck.statusLabel,
         remainingDays: workCheck.remainingDays,
-        isTrained,
         totalHours: hoursSummary.totalHours,
         scheduledHours: hoursSummary.scheduledHours,
         workDates: workCheck.workDates,
@@ -242,7 +247,7 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
       bayi_1: '',
       bayi_2: '',
       bayi_3: '',
-      catatan: '',
+      catatan: '-',
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -260,7 +265,7 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
       bayi_1: item.bayi_1 || '',
       bayi_2: item.bayi_2 || '',
       bayi_3: item.bayi_3 || '',
-      catatan: item.catatan || '',
+      catatan: item.catatan && item.catatan.trim() ? item.catatan.trim() : '-',
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -285,6 +290,7 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
       jam_shift: formData.shift_jam_manual,
       shift: formData.shift_jam_manual as any,
       durasi_jam: computedHours,
+      catatan: formData.catatan?.trim() ? formData.catatan.trim() : '-',
     };
 
     if (editingItem) {
@@ -671,7 +677,7 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
 
               {/* List of Caregivers with Work Day Status */}
               <div className="mt-3 space-y-2">
-                {caregiverWorkStats.map(({ caregiver, workDaysCount, remainingDays, trackerLevel, isTrained, totalHours, workDates, offDates }) => (
+                {caregiverWorkStats.map(({ caregiver, workDaysCount, remainingDays, trackerLevel, totalHours, workDates, offDates }) => (
                   <div
                     key={caregiver.id}
                     className={`p-3 rounded-xl border transition-all ${
@@ -705,18 +711,6 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                           ) : (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300">
                               🟢 {workDaysCount} Hari Kerja (Hijau • Normal Aman)
-                            </span>
-                          )}
-
-                          {isTrained ? (
-                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center space-x-0.5">
-                              <Award className="w-3 h-3 text-emerald-600 inline mr-0.5" />
-                              <span>Sudah Ditraining</span>
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 flex items-center space-x-0.5">
-                              <AlertCircle className="w-3 h-3 text-amber-600 inline mr-0.5" />
-                              <span>Belum Ditraining</span>
                             </span>
                           )}
                         </div>
@@ -936,7 +930,7 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
           <div
             key={j.id}
             id={`jadwal-card-${j.id}`}
-            className="bg-white p-5 rounded-2xl shadow-xs border border-gray-200 hover:border-[#9564DD] transition-all flex flex-col justify-between"
+            className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 hover:border-slate-300 transition-all flex flex-col justify-between"
           >
             <div>
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -977,6 +971,16 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                     >
                       <Archive className="w-4 h-4" />
                     </button>
+                    {canDelete && (
+                      <button
+                        id={`delete-jadwal-${j.id}`}
+                        onClick={() => setDeleteTarget({ id: j.id, nama: `${j.nama_pengasuh || j.pengasuh} (${j.tanggal})` })}
+                        title="Hapus Permanen Jadwal (Admin RUTH Only)"
+                        className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1036,22 +1040,15 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                 </div>
               </div>
 
-              {j.catatan && (
-                <div className="mt-3 text-xs text-gray-500 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-                  <span className="font-semibold text-gray-700">Catatan:</span> {maskPHI(j.catatan, isMaskedPHI)}
-                </div>
-              )}
+              <div className="mt-3 text-xs text-gray-500 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                <span className="font-semibold text-gray-700">Catatan:</span> {maskPHI(j.catatan && j.catatan.trim() ? j.catatan : '-', isMaskedPHI)}
+              </div>
             </div>
 
-            {/* Cryptographic Hash footer */}
+            {/* Card Footer */}
             <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
-              <div className="flex items-center space-x-1.5 text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md font-mono border border-emerald-200">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span title={`SHA-256 HMAC: ${j.data_hash}`}>
-                  Hash: {j.data_hash ? j.data_hash.substring(0, 10) + '...' : 'Tervalidasi'}
-                </span>
-              </div>
               <span className="text-gray-400 text-[10px]">ID: {j.id}</span>
+              <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-semibold">Shift Terjadwal</span>
             </div>
           </div>
         ))}
@@ -1142,12 +1139,11 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
                   </option>
                   {pengasuhList.map((p) => {
                     const pCheck = computeCaregiverWeeklyWorkDays(p.nama, formData.tanggal, data || [], editingItem?.id);
-                    const isTr = p.is_trained !== false && p.training_status !== 'Belum Ditraining';
                     const icon = pCheck.trackerLevel === 'green' ? '🟢' : pCheck.trackerLevel === 'yellow' ? '🟡' : '🔴';
                     const levelText = pCheck.trackerLevel === 'green' ? 'Hijau' : pCheck.trackerLevel === 'yellow' ? 'Kuning (6 Hari)' : 'Merah (7 Hari)';
                     return (
                       <option key={p.id} value={p.nama}>
-                        {p.nama} ({p.tipe || 'Tetap'} • {pCheck.workDaysCount} Hari [{icon} {levelText}] • {isTr ? 'Sudah Ditraining' : 'Belum Ditraining'})
+                        {p.nama} ({p.tipe || 'Tetap'} • {pCheck.workDaysCount} Hari [{icon} {levelText}])
                       </option>
                     );
                   })}
@@ -1476,6 +1472,30 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
             await onDelete(archiveTarget.id, reason);
             setArchiveTarget(null);
           }}
+        />
+      )}
+
+      {/* Delete Permanent Confirmation Modal (Admin RUTH Only) */}
+      {deleteTarget && (
+        <DeleteConfirmModal
+          isOpen={true}
+          title="Hapus Permanen Jadwal Pengasuh"
+          itemName={deleteTarget.nama}
+          module="RUTH"
+          category="Jadwal Pengasuh"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={async (reason) => {
+            if (onPermanentDelete) {
+              setIsDeletingPermanent(true);
+              try {
+                await onPermanentDelete(deleteTarget.id, reason);
+              } finally {
+                setIsDeletingPermanent(false);
+                setDeleteTarget(null);
+              }
+            }
+          }}
+          isLoading={isDeletingPermanent}
         />
       )}
     </div>

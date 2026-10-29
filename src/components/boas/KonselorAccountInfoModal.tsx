@@ -8,6 +8,7 @@ import {
   Calendar,
   Link2,
   CheckCircle2,
+  AlertCircle,
   X,
 } from 'lucide-react';
 import { DaftarKonselor, UserAccount } from '../../types';
@@ -38,6 +39,8 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('profil');
   const [isSaving, setIsSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   // Google Calendar state
   const [gcalEmail, setGcalEmail] = useState<string | null>(null);
@@ -80,15 +83,30 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
 
   const handleFieldChange = (field: keyof DaftarKonselor, value: any) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+    setErrorMessage(null);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.email?.trim() || !formData.no_wa?.trim()) return;
+  const handleSave = async (e?: React.FormEvent) => {
+    if (e && e.preventDefault) e.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    const cleanName = formData.nama?.trim();
+    if (!cleanName) {
+      setErrorMessage('Nama lengkap konselor wajib diisi.');
+      return;
+    }
+
     setIsSaving(true);
     try {
       await onSave(konselor.id, formData);
-      onClose();
+      setSuccessMessage('Data profil konselor berhasil disimpan & disinkronkan!');
+      setTimeout(() => {
+        onClose();
+      }, 700);
+    } catch (err: any) {
+      console.error('Error saving konselor account info:', err);
+      setErrorMessage(err.message || 'Gagal menyimpan data konselor. Silakan coba lagi.');
     } finally {
       setIsSaving(false);
     }
@@ -186,9 +204,23 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
         <div className="flex-1 overflow-y-auto">
           {/* ─── TAB 1: Info Profil ─── */}
           {activeTab === 'profil' && (
-            <form onSubmit={handleSave} className="flex flex-col lg:flex-row gap-6 p-6">
+            <form id="konselor-profile-form" onSubmit={handleSave} className="flex flex-col lg:flex-row gap-6 p-6">
               {/* Left: Main form */}
               <div className="flex-1 space-y-6">
+                {errorMessage && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center space-x-2 text-rose-800 text-xs">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                    <span className="font-semibold">{errorMessage}</span>
+                  </div>
+                )}
+
+                {successMessage && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center space-x-2 text-emerald-800 text-xs">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                    <span className="font-semibold">{successMessage}</span>
+                  </div>
+                )}
+
                 {/* Informasi Umum */}
                 <div>
                   <p className={sectionTitleClass}>
@@ -196,9 +228,10 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
                   </p>
                   <div className="space-y-3">
                     <div>
-                      <label className={labelClass}>Nama Lengkap</label>
+                      <label className={labelClass}>Nama Lengkap *</label>
                       <input
                         type="text"
+                        required
                         value={formData.nama || ''}
                         onChange={(e) => handleFieldChange('nama', e.target.value)}
                         disabled={!canEdit}
@@ -491,12 +524,20 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
             </button>
             {canEdit && (
               <button
-                type="button"
-                onClick={handleSave as any}
+                type="submit"
+                form="konselor-profile-form"
+                onClick={() => handleSave()}
                 disabled={isSaving}
-                className="px-5 py-2 bg-[#3E0F8D] text-white rounded-xl font-bold hover:bg-[#5C16C5] shadow-sm text-sm disabled:opacity-50 transition-colors"
+                className="px-5 py-2 bg-[#3E0F8D] text-white rounded-xl font-bold hover:bg-[#5C16C5] shadow-sm text-sm disabled:opacity-50 transition-colors cursor-pointer flex items-center space-x-1.5"
               >
-                {isSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                {isSaving ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin mr-1" />
+                    <span>Menyimpan...</span>
+                  </>
+                ) : (
+                  <span>Simpan Perubahan</span>
+                )}
               </button>
             )}
           </div>
