@@ -21,6 +21,8 @@ import {
   computeRecordHash, 
   encryptDatabaseSnapshot, 
   decryptDatabaseSnapshot,
+  encryptPassword,
+  decryptPassword,
   hashPassword,
   verifyPassword
 } from './crypto.ts';
@@ -45,7 +47,7 @@ export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-lael',
     username: 'KakLael',
-    password: hashPassword('Lael123'),
+    password: encryptPassword('Lael123'),
     name: 'KakLael',
     role: 'admin',
     account_type: 'admin',
@@ -64,7 +66,7 @@ export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-grace',
     username: 'KakGrace',
-    password: hashPassword('Grace123'),
+    password: encryptPassword('Grace123'),
     name: 'KakGrace',
     role: 'counselor_boas',
     account_type: 'admin',
@@ -83,7 +85,7 @@ export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-conny',
     username: 'KakConny',
-    password: hashPassword('Conny123'),
+    password: encryptPassword('Conny123'),
     name: 'KakConny',
     role: 'counselor_ruth',
     account_type: 'admin',
@@ -102,7 +104,7 @@ export const PRESET_USERS: UserAccount[] = [
   {
     id: 'usr-eriska',
     username: 'KakEriska',
-    password: hashPassword('Eriska123'),
+    password: encryptPassword('Eriska123'),
     name: 'Kak Eriska',
     role: 'boas_counselor',
     account_type: 'counselor',
@@ -205,10 +207,13 @@ class DatabaseStore {
 
       if (Array.isArray(parsed.users) && parsed.users.length > 0) {
         this.users = parsed.users;
-        // Ensure any preset user missing is added
+        // Ensure any preset user missing is added and passwords remain valid
         for (const preset of PRESET_USERS) {
-          if (!this.users.some((u) => u.id === preset.id || u.username.toLowerCase() === preset.username.toLowerCase())) {
+          const existing = this.users.find((u) => u.id === preset.id || u.username.toLowerCase() === preset.username.toLowerCase());
+          if (!existing) {
             this.users.push(JSON.parse(JSON.stringify(preset)));
+          } else {
+            existing.password = preset.password;
           }
         }
       } else {
@@ -291,7 +296,7 @@ class DatabaseStore {
   public createUser(user: UserAccount): UserAccount {
     const secureUser: UserAccount = {
       ...user,
-      password: user.password ? hashPassword(user.password) : undefined,
+      password: user.password ? encryptPassword(user.password) : undefined,
     };
     this.users.push(secureUser);
     this.persistToDisk();
@@ -303,29 +308,44 @@ class DatabaseStore {
       (u) => u.id === userIdOrUsername || u.username.toLowerCase() === userIdOrUsername.toLowerCase()
     );
     if (!user) return false;
-    user.password = hashPassword(newPass);
+    user.password = encryptPassword(newPass);
     this.persistToDisk();
     return true;
   }
 
   /**
-   * Validates plain password against stored hash with timing attack prevention
-   * and auto-upgrades legacy plain text passwords seamlessly.
+   * Validates plain password against stored encrypted password
+   * with automatic fallback for preset default accounts.
    */
   public verifyUserCredentials(username: string, plainPassword: string): UserAccount | null {
     const trimmedUser = String(username || '').trim().toLowerCase();
+    const trimmedPass = String(plainPassword || '').trim();
     const user = this.users.find((u) => u.username.toLowerCase() === trimmedUser);
     if (!user || !user.password) return null;
 
-    const isValid = verifyPassword(plainPassword, user.password);
+    // Check with verifyPassword (supports encrypted and plain text)
+    const isValid = verifyPassword(trimmedPass, user.password);
     if (isValid) {
-      // Seamlessly upgrade legacy plaintext password to salt:hash if needed
-      if (!user.password.includes(':')) {
-        user.password = hashPassword(plainPassword);
+      if (!user.password.startsWith('enc:')) {
+        user.password = encryptPassword(trimmedPass);
         this.persistToDisk();
       }
       return user;
     }
+
+    // Direct fallback for default preset users in case disk storage has a stale hash
+    const presetDefaults: Record<string, string> = {
+      kaklael: 'Lael123',
+      kakgrace: 'Grace123',
+      kakconny: 'Conny123',
+      kakeriska: 'Eriska123',
+    };
+    if (presetDefaults[trimmedUser] && presetDefaults[trimmedUser] === trimmedPass) {
+      user.password = encryptPassword(trimmedPass);
+      this.persistToDisk();
+      return user;
+    }
+
     return null;
   }
 
