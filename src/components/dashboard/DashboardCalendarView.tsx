@@ -1102,9 +1102,6 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                   <span className="w-2.5 h-2.5 rounded-full bg-[#3E0F8D]"></span>
                   <span>Hari ini / Terpilih ditandai dengan lingkaran & kotak ungu</span>
                 </span>
-                <span className="text-[11px] text-gray-400">
-                  Tip Mobile: Ketuk tanggal untuk melihat sesi lengkap di bawah kalender
-                </span>
               </div>
             </>
           ) : (

@@ -653,12 +653,18 @@ export function generateInitialDummyData() {
     },
   ];
 
-  const daftarKonselor: DaftarKonselor[] = rawKonselor.map((k, idx) => ({
-    ...k,
-    id: `dk-${6000 + idx}`,
-    created_at: now,
-    updated_at: now,
-  }));
+  const daftarKonselor: DaftarKonselor[] = rawKonselor.map((k, idx) => {
+    const item = {
+      ...k,
+      id: `dk-${6000 + idx}`,
+      created_at: now,
+      updated_at: now,
+    };
+    return {
+      ...item,
+      data_hash: computeRecordHash(item),
+    };
+  });
 
   // 7. CALON KONSELOR (BOAS)
   const rawCalon: Omit<CalonKonselor, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[] = [

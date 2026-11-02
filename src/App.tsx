@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { authFetch as fetch } from './utils/authFetch';
 import { Navbar } from './components/Navbar';
 import { PenjadwalanKlienView } from './components/boas/PenjadwalanKlienView';
 import { DaftarKonselorView } from './components/boas/DaftarKonselorView';
@@ -34,8 +35,6 @@ import {
 } from './types';
 
 import { 
-  ShieldCheck, 
-  Lock, 
   AlertCircle,
   CheckCircle2,
   Eye,
@@ -343,6 +342,11 @@ export default function App() {
       if (res.ok && data.success && data.user) {
         if (data.token) {
           localStorage.setItem('boas_auth_token', data.token);
+          try {
+            document.cookie = `boas_auth_token=${encodeURIComponent(data.token)}; path=/; SameSite=Lax`;
+          } catch {
+            // Ignore cookie errors in sandboxed iframes
+          }
         }
         const loggedInUser: UserAccount = {
           ...data.user,
@@ -370,6 +374,11 @@ export default function App() {
 
   const handleLogout = () => {
     localStorage.removeItem('boas_auth_token');
+    try {
+      document.cookie = 'boas_auth_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
+    } catch {
+      // Ignore cookie errors
+    }
     setIsAuthenticated(false);
     setLoginUsername('');
     setLoginPassword('');
@@ -1420,7 +1429,7 @@ export default function App() {
         {/* Bottom Middle: Copyright */}
         <footer className="w-full text-center pb-1 z-10">
           <p className="text-xs font-semibold text-gray-700 bg-white/80 backdrop-blur-xs inline-block px-4 py-1.5 rounded-full border border-gray-200/80 shadow-2xs">
-            � {new Date().getFullYear()} BOAS & RUTH. All rights reserved.
+            &copy; {new Date().getFullYear()} BOAS & RUTH. All rights reserved.
           </p>
         </footer>
       </div>
@@ -1679,20 +1688,10 @@ export default function App() {
       {/* Clean Footer */}
       <footer className="bg-white border-t border-gray-200 mt-auto py-5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row items-center justify-between text-xs text-gray-500 gap-2">
+          <div className="text-center text-xs text-gray-500">
             <p>
-              &copy; {new Date().getFullYear()} Sistem Informasi Terpadu Yayasan BOAS & RUTH.
+              &copy; {new Date().getFullYear()} Sistem Informasi Terpadu Yayasan BOAS & RUTH. All rights reserved.
             </p>
-            <div className="flex items-center space-x-4">
-              <span className="flex items-center space-x-1">
-                <Lock className="w-3.5 h-3.5 text-[#3E0F8D]" />
-                <span>Enkripsi Database</span>
-              </span>
-              <span className="flex items-center space-x-1">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Integritas Terverifikasi</span>
-              </span>
-            </div>
           </div>
         </div>
       </footer>

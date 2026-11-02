@@ -644,10 +644,6 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
                   </div>
                 )}
 
-                <div className="flex items-center space-x-1.5 text-purple-700 bg-purple-50 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-purple-200">
-                  <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
-                  <span>Tersimpan Aman</span>
-                </div>
               </div>
 
               {/* Expanded Schematic Display: Specialized Confidential Ruth vs Full External */}

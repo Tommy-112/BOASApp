@@ -415,7 +415,6 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
             {/* Card Footer */}
             <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
               <span className="text-gray-400 text-[10px]">ID: {c.id}</span>
-              <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-semibold">Tersimpan Aman</span>
             </div>
           </div>
         ))}

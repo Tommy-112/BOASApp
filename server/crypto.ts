@@ -213,3 +213,12 @@ export function decryptDatabaseSnapshot(
 
   return JSON.parse(decrypted);
 }
+
+/**
+ * Generates collision-resistant unique identifier using timestamp and cryptographic random bytes.
+ * Prevents Date.now() collision bugs under high concurrency or identical millisecond operations.
+ */
+export function generateSecureId(prefix = 'id'): string {
+  const randomSuffix = crypto.randomBytes(4).toString('hex');
+  return `${prefix}-${Date.now()}-${randomSuffix}`;
+}

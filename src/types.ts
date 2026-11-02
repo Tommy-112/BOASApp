@@ -190,6 +190,7 @@ export interface DaftarKonselor {
   // Auditing fields from dbdiagram
   edited_by?: number | string;
   edited_at?: string;
+  data_hash?: string;
 }
 
 export interface FolderKlien {

@@ -24,7 +24,8 @@ import {
   encryptPassword,
   decryptPassword,
   hashPassword,
-  verifyPassword
+  verifyPassword,
+  generateSecureId
 } from './crypto.ts';
 import { generateInitialDummyData } from './dummyData.ts';
 
@@ -192,7 +193,12 @@ class DatabaseStore {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.penjadwalanKlien)) this.penjadwalanKlien = parsed.penjadwalanKlien;
       if (Array.isArray(parsed.calonKonselor)) this.calonKonselor = parsed.calonKonselor;
-      if (Array.isArray(parsed.daftarKonselor)) this.daftarKonselor = parsed.daftarKonselor;
+      if (Array.isArray(parsed.daftarKonselor)) {
+        this.daftarKonselor = parsed.daftarKonselor.map((dk: any) => ({
+          ...dk,
+          data_hash: dk.data_hash || computeRecordHash(dk),
+        }));
+      }
       if (Array.isArray(parsed.foldersKlien)) this.foldersKlien = parsed.foldersKlien;
       if (Array.isArray(parsed.laporanSesiKonseling)) this.laporanSesiKonseling = parsed.laporanSesiKonseling;
       if (Array.isArray(parsed.formulirKlien)) this.formulirKlien = parsed.formulirKlien;
@@ -411,7 +417,7 @@ class DatabaseStore {
     ip = '127.0.0.1'
   ) {
     const log: AuditLog = {
-      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: generateSecureId('log'),
       timestamp: new Date().toISOString(),
       actor_name: actorName,
       actor_role: actorRole,
@@ -463,7 +469,7 @@ class DatabaseStore {
       this.arsipRuth.length;
 
     const meta: EncryptedBackupMeta = {
-      id: `bkp-${Date.now()}`,
+      id: generateSecureId('bkp'),
       filename: `backup_boas_ruth_${new Date().toISOString().replace(/[:.]/g, '-')}.enc`,
       timestamp: new Date().toISOString(),
       created_by: createdBy,
@@ -587,7 +593,7 @@ class DatabaseStore {
     if (!itemData) return null;
 
     const archived: ArchivedItem = {
-      id: `arc-boas-${Date.now()}`,
+      id: generateSecureId('arc-boas'),
       original_id: id,
       module: 'BOAS',
       category,
@@ -719,7 +725,7 @@ class DatabaseStore {
     if (!itemData) return null;
 
     const archived: ArchivedItem = {
-      id: `arc-ruth-${Date.now()}`,
+      id: generateSecureId('arc-ruth'),
       original_id: id,
       module: 'RUTH',
       category,
@@ -802,7 +808,7 @@ class DatabaseStore {
     const newRecords: FormulirKlien[] = [];
 
     for (const gform of incomingGForms) {
-      const id = `dft-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const id = generateSecureId('dft');
       const now = new Date().toISOString();
       const recordWithoutHash = {
         ...gform,

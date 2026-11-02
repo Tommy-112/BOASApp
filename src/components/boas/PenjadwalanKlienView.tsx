@@ -952,7 +952,6 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
             {/* Card Footer */}
             <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
               <span className="text-gray-400 text-[10px]">ID: {item.id}</span>
-              <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-semibold">Tersimpan Aman</span>
             </div>
           </div>
         ))}
@@ -1649,13 +1648,6 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
                 </div>
               </>
             )}
-
-                <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 text-xs text-purple-900 flex items-start space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#3E0F8D] shrink-0 mt-0.5" />
-                  <p>
-                    Data tersimpan aman di Database BOAS.
-                  </p>
-                </div>
 
                 <div className="flex items-center justify-end space-x-3 pt-3 border-t border-gray-100">
                   <button
