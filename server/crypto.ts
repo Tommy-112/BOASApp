@@ -153,9 +153,16 @@ export function computeRecordHash(data: Record<string, unknown>): string {
  * Verifies if the data_hash matches the computed record hash
  */
 export function verifyRecordHash(data: Record<string, unknown>): boolean {
-  if (!data.data_hash) return false;
-  const expected = computeRecordHash(data);
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(data.data_hash)));
+  if (!data || !data.data_hash) return false;
+  try {
+    const expected = computeRecordHash(data);
+    const bufExpected = Buffer.from(expected);
+    const bufActual = Buffer.from(String(data.data_hash));
+    if (bufExpected.length !== bufActual.length) return false;
+    return crypto.timingSafeEqual(bufExpected, bufActual);
+  } catch {
+    return false;
+  }
 }
 
 /**

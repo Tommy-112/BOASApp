@@ -31,6 +31,7 @@ import { formatDate, maskPHI, maskPhone, maskEmail } from '../../utils/formatter
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
+import { GoogleFormIntegrationModal } from './GoogleFormIntegrationModal';
 
 interface FormulirKlienViewProps {
   data: FormulirKlien[];
@@ -72,6 +73,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
   const [isDeletingPermanent, setIsDeletingPermanent] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isGFormModalOpen, setIsGFormModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<FormulirKlien | null>(null);
   const [inputMethod, setInputMethod] = useState<'manual' | 'gform'>('manual');
   const [gformFetchStatus, setGformFetchStatus] = useState<string | null>(null);
@@ -80,30 +82,27 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
    * =============================================================================
    * DEVELOPER GFORM INTEGRATION HOOK
    * =============================================================================
-   * Fungsi di bawah ini disediakan kosong (stubbed) untuk diisi langsung oleh Anda
-   * saat menghubungkan form intake ini dengan Google Form / Google Sheets API.
-   * 
-   * Petunjuk Pengisian:
-   * 1. Hubungkan endpoint spreadsheet atau webhook Google Forms.
-   * 2. Ambil data respons pendaftaran 26 variabel klinis.
-   * 3. Petakan ke dalam setFormData({...}) secara otomatis.
+   * Membuka Modal Integrasi Google Form yang mendukung:
+   * - Plan B: Upload CSV dari PC (Lokal, aman tanpa upload ke database luar)
+   * - Plan A: Live URL Google Sheets CSV (Pengaturan tautan live publikasi web)
    * =============================================================================
    */
-  const fetchIntakeFromGoogleForm = async () => {
-    // [EMPTY FOR DEVELOPER LIVE INTEGRATION]
-    // Nanti kode buat hubungin GForm bakal ada disini
-    try {
-      setGformFetchStatus('Menghubungkan ke Google Forms API...');
-      
-      /* BAGIAN KOSONG UNTUK DIISI PENGEMBANG SAAT REVISI */
-
-      setGformFetchStatus('Slot Google Form siap dihubungkan pada fungsi fetchIntakeFromGoogleForm()');
-    } catch (error) {
-      console.error('GForm error:', error);
-      setGformFetchStatus('Gagal menghubungkan ke Google Form');
-    }
+  const handleSyncGForm = () => {
+    setIsGFormModalOpen(true);
   };
-  
+
+  const fetchIntakeFromGoogleForm = () => {
+    setIsGFormModalOpen(true);
+  };
+
+  const handleImportGFormRecords = async (records: Omit<FormulirKlien, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[]) => {
+    for (const rec of records) {
+      await onAdd(rec);
+    }
+    setSyncFeedback(`Berhasil mengimpor ${records.length} berkas respon Google Form ke sistem intake!`);
+    setTimeout(() => setSyncFeedback(null), 5000);
+  };
+
   const [formData, setFormData] = useState({
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
     client_category: 'client_external' as 'client_external' | 'client_ruth' | string,
@@ -136,20 +135,6 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
     file_bukti_pembayaran: '',
     source: 'Manual_Input' as 'GForm_Sync' | 'Manual_Input',
   });
-
-  const handleSyncGForm = async () => {
-    setIsSyncing(true);
-    setSyncFeedback(null);
-    try {
-      const res = await onSyncGForm();
-      setSyncFeedback(`Berhasil menarik ${res.pulledCount} respon otomatis dari Google Form!`);
-      setTimeout(() => setSyncFeedback(null), 5000);
-    } catch (err: any) {
-      setSyncFeedback('Gagal menarik data dari Google Form.');
-    } finally {
-      setIsSyncing(false);
-    }
-  };
 
   const openAddModal = () => {
     setEditingItem(null);
@@ -1477,6 +1462,14 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
           isLoading={isDeletingPermanent}
         />
       )}
+
+      {/* Google Form Integration Modal (Plan A: Live URL & Plan B: Local CSV Upload) */}
+      <GoogleFormIntegrationModal
+        isOpen={isGFormModalOpen}
+        onClose={() => setIsGFormModalOpen(false)}
+        onImportToDatabase={handleImportGFormRecords}
+        onScheduleClient={onScheduleClient}
+      />
     </div>
   );
 };

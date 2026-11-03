@@ -193,6 +193,14 @@ async function startServer() {
       return res.status(400).json({ success: false, error: 'Username, Nama, dan Password wajib diisi.' });
     }
 
+    // Security: Prevent privilege escalation
+    if (role === 'admin' && actor.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        error: 'Akses Ditolak: Hanya Head Admin yang berhak membuat akun dengan peran Head Admin.',
+      });
+    }
+
     const trimmedUser = String(username).trim();
     if (db.getUsers().some((u) => u.username.toLowerCase() === trimmedUser.toLowerCase())) {
       return res.status(400).json({ success: false, error: `Username "${trimmedUser}" sudah terdaftar.` });
@@ -211,7 +219,7 @@ async function startServer() {
       created_at: new Date().toISOString(),
     };
 
-    db.createUser(newUser);
+    const createdUser = db.createUser(newUser);
     db.recordAuditLog(
       actor.name || 'Admin',
       actor.role || 'admin',
@@ -222,7 +230,7 @@ async function startServer() {
 
     res.json({
       success: true,
-      user: newUser,
+      user: db.sanitizeUser(createdUser),
       message: `Akun ${newUser.username} berhasil dibuat untuk yayasan ${newUser.mode}.`,
     });
   });
@@ -336,6 +344,16 @@ async function startServer() {
       return res.status(403).json({
         success: false,
         error: 'Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif.',
+      });
+    }
+
+    // Ensure actor has deletion permissions
+    const isAllowedToDelete =
+      actor.role === 'admin' || Boolean(actor.permissions?.can_delete_account);
+    if (!isAllowedToDelete) {
+      return res.status(403).json({
+        success: false,
+        error: 'Akses Ditolak: Anda tidak memiliki wewenang untuk menghapus akun pengguna.',
       });
     }
 
@@ -2005,7 +2023,14 @@ async function startServer() {
   app.get('/api/security/backups', handleGetBackups);
 
   const handleCreateBackup = (req: express.Request, res: express.Response) => {
-    const actor = (req as any).user || getActorInfo(req);
+    const actor = (req as any).user || resolveActor(req);
+    if (!actor) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Autentikasi diperlukan.' });
+    }
+    const hasAccess = actor.role === 'admin' || Boolean(actor.permissions?.can_manage_backup);
+    if (!hasAccess) {
+      return res.status(403).json({ success: false, error: 'Akses Ditolak: Memerlukan izin manajemen backup dari Head Admin.' });
+    }
     const meta = db.createBackup(actor.name);
     db.recordAuditLog(
       actor.name,
@@ -2022,7 +2047,14 @@ async function startServer() {
   const handleRestoreBackup = (req: express.Request, res: express.Response) => {
     const id = req.params.id || (db.backups.length > 0 ? db.backups[0].meta.id : '');
     const { passphrase } = req.body || {};
-    const actor = (req as any).user || getActorInfo(req);
+    const actor = (req as any).user || resolveActor(req);
+    if (!actor) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Autentikasi diperlukan.' });
+    }
+    const hasAccess = actor.role === 'admin' || Boolean(actor.permissions?.can_manage_backup);
+    if (!hasAccess) {
+      return res.status(403).json({ success: false, error: 'Akses Ditolak: Memerlukan izin manajemen backup dari Head Admin.' });
+    }
     try {
       if (!id) {
         return res.status(400).json({ success: false, error: 'Tidak ada backup yang tersedia untuk dipulihkan.' });

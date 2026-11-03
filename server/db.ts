@@ -176,7 +176,9 @@ class DatabaseStore {
           users: this.users,
           passwordResetRequests: this.passwordResetRequests,
         };
-        fs.writeFileSync(this.storageFilePath, JSON.stringify(data, null, 2), 'utf-8');
+        const tempPath = `${this.storageFilePath}.${Date.now()}.tmp`;
+        fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
+        fs.renameSync(tempPath, this.storageFilePath);
       } catch (err) {
         console.warn('[DB] Could not persist database to disk:', err);
       }
@@ -213,12 +215,12 @@ class DatabaseStore {
 
       if (Array.isArray(parsed.users) && parsed.users.length > 0) {
         this.users = parsed.users;
-        // Ensure any preset user missing is added and passwords remain valid
+        // Ensure any preset user missing is added, while preserving changed user passwords
         for (const preset of PRESET_USERS) {
           const existing = this.users.find((u) => u.id === preset.id || u.username.toLowerCase() === preset.username.toLowerCase());
           if (!existing) {
             this.users.push(JSON.parse(JSON.stringify(preset)));
-          } else {
+          } else if (!existing.password) {
             existing.password = preset.password;
           }
         }
