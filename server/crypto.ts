@@ -4,34 +4,36 @@ const SYSTEM_SALT = process.env.SYSTEM_SALT || process.env.SECURITY_SALT || 'boa
 const BACKUP_PASSPHRASE = process.env.BACKUP_PASSPHRASE || 'boas-ruth-backup-key';
 const JWT_SECRET = process.env.JWT_SECRET || process.env.AUTH_SECRET || SYSTEM_SALT;
 
-// 32-byte key derived deterministically from SYSTEM_SALT for AES-256-GCM password storage
+// 32-byte key derived deterministically from SYSTEM_SALT for legacy AES-256-GCM decryption
 const PWD_CIPHER_KEY = crypto.scryptSync(SYSTEM_SALT, 'boas-pwd-salt-v1', 32);
 
-/**
- * Encrypts a plain password for secure at-rest storage (AES-256-GCM)
- */
-export function encryptPassword(plain: string): string {
-  if (!plain) return '';
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', PWD_CIPHER_KEY, iv);
-  let enc = cipher.update(plain, 'utf8', 'hex');
-  enc += cipher.final('hex');
-  const tag = cipher.getAuthTag().toString('hex');
-  return `enc:${iv.toString('hex')}:${tag}:${enc}`;
+if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || !process.env.SYSTEM_SALT)) {
+  console.warn('[SECURITY WARNING] Production environment running without custom JWT_SECRET or SYSTEM_SALT! Set these in environment variables.');
 }
 
 /**
- * Decrypts a stored password back to plain text.
- * If the password was stored as plain text, returns it safely as-is.
+ * Modern One-Way Password Hashing (OWASP & NIST SP 800-63B compliant).
+ * Uses memory-hard scrypt with a unique cryptographically secure 16-byte random salt per user.
+ */
+export function hashPassword(plain: string): string {
+  if (!plain) return '';
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(plain, salt, 64).toString('hex');
+  return `scrypt:${salt}:${hash}`;
+}
+
+/**
+ * Alias for backward compatibility
+ */
+export const encryptPassword = hashPassword;
+
+/**
+ * Decrypts legacy passwords stored in AES-256-GCM.
+ * For new scrypt passwords, returns the hash representation.
  */
 export function decryptPassword(stored: string): string {
   if (!stored) return '';
   if (!stored.startsWith('enc:')) {
-    // Stored as legacy plain text or scrypt legacy
-    if (stored.includes(':')) {
-      // Legacy salt:hash cannot be decrypted, will be handled by verifyPassword
-      return stored;
-    }
     return stored;
   }
   try {
@@ -49,25 +51,44 @@ export function decryptPassword(stored: string): string {
 }
 
 /**
- * Alias for encryptPassword for compatibility
- */
-export const hashPassword = encryptPassword;
-
-/**
  * Verifies entered plain password against stored password
- * Supports encrypted passwords, plain text, and legacy salt:hash
+ * Supports modern scrypt hashes, legacy AES-256-GCM, and legacy salt:hash
  */
 export function verifyPassword(enteredPlain: string, storedPassword: string): boolean {
   if (!enteredPlain || !storedPassword) return false;
   const cleanEntered = String(enteredPlain).trim();
 
-  // 1. If stored using AES-256-GCM encryption
-  if (storedPassword.startsWith('enc:')) {
-    const decrypted = decryptPassword(storedPassword);
-    return cleanEntered === decrypted.trim();
+  // 1. Modern one-way scrypt hash
+  if (storedPassword.startsWith('scrypt:')) {
+    try {
+      const parts = storedPassword.split(':');
+      if (parts.length === 3) {
+        const [, salt, expectedHash] = parts;
+        const actualHash = crypto.scryptSync(cleanEntered, salt, 64).toString('hex');
+        const bufActual = Buffer.from(actualHash);
+        const bufExpected = Buffer.from(expectedHash);
+        if (bufActual.length === bufExpected.length && crypto.timingSafeEqual(bufActual, bufExpected)) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+    return false;
   }
 
-  // 2. If stored in legacy salt:hash scrypt format
+  // 2. Legacy AES-256-GCM decryption
+  if (storedPassword.startsWith('enc:')) {
+    const decrypted = decryptPassword(storedPassword);
+    const bufEntered = Buffer.from(cleanEntered);
+    const bufDecrypted = Buffer.from(decrypted.trim());
+    if (bufEntered.length === bufDecrypted.length && crypto.timingSafeEqual(bufEntered, bufDecrypted)) {
+      return true;
+    }
+    return false;
+  }
+
+  // 3. Legacy salt:hash scrypt format
   if (storedPassword.includes(':')) {
     try {
       const parts = storedPassword.split(':');
@@ -85,15 +106,20 @@ export function verifyPassword(enteredPlain: string, storedPassword: string): bo
     }
   }
 
-  // 3. Fallback: plain text comparison
-  return cleanEntered === String(storedPassword).trim();
+  // 4. Fallback: constant-time plain text comparison
+  const bufEntered = Buffer.from(cleanEntered);
+  const bufStored = Buffer.from(String(storedPassword).trim());
+  if (bufEntered.length === bufStored.length) {
+    return crypto.timingSafeEqual(bufEntered, bufStored);
+  }
+  return false;
 }
 
 /**
- * Creates a stateless HMAC-signed JWT-like auth token
+ * Creates a stateless HMAC-signed JWT-like auth token with token_version for revocation
  */
 export function createAuthToken(
-  user: { id: string; username: string; role?: string; mode?: string; account_type?: string },
+  user: { id: string; username: string; role?: string; mode?: string; account_type?: string; token_version?: number },
   secret = JWT_SECRET
 ): string {
   const payload = {
@@ -102,6 +128,7 @@ export function createAuthToken(
     role: user.role,
     mode: user.mode,
     account_type: user.account_type,
+    token_version: user.token_version || 1,
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
   };
   const bodyB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');

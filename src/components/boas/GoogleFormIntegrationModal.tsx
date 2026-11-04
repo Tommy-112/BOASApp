@@ -9,7 +9,6 @@ import {
   Search, 
   Download, 
   RefreshCw, 
-  Info, 
   Eye, 
   Database,
   ArrowRight,
@@ -52,14 +51,14 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
 }) => {
   const [activeTab, setActiveTab] = useState<'upload' | 'settings'>('upload');
 
-  // Plan A: Settings & Live URL State
+  // Modul 1: Settings & Live URL State
   const [liveUrl, setLiveUrl] = useState<string>(() => {
     return localStorage.getItem('boas_gform_csv_url') || '';
   });
   const [isFetchingLive, setIsFetchingLive] = useState(false);
   const [liveUrlError, setLiveUrlError] = useState<string | null>(null);
 
-  // Plan B: File Upload State
+  // Modul 2: File Upload State
   const [fileName, setFileName] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [parsedRecords, setParsedRecords] = useState<ParsedGFormRecord[]>([]);
@@ -236,7 +235,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
     reader.readAsText(file);
   };
 
-  // Plan A: Fetch live from published CSV URL
+  // Modul 1: Fetch live from published CSV URL
   const handleFetchLiveUrl = async () => {
     const trimmed = liveUrl.trim();
     if (!trimmed) {
@@ -367,7 +366,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
               <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2">
                 Integrasi & Impor Respon Google Form
                 <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#E4DA72] text-[#3E0F8D]">
-                  Plan A & Plan B
+                  Modul 1 & Modul 2
                 </span>
               </h2>
               <p className="text-xs sm:text-sm text-purple-200">
@@ -394,7 +393,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
             }`}
           >
             <Upload className="w-4 h-4" />
-            <span>Plan B: Upload CSV dari PC (Lokal & Privat)</span>
+            <span>Modul 2: Upload CSV dari PC (Lokal & Privat)</span>
             {parsedRecords.length > 0 && (
               <span className="ml-1 px-2 py-0.5 text-xs rounded-full bg-[#3E0F8D] text-white">
                 {parsedRecords.length}
@@ -410,7 +409,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
             }`}
           >
             <LinkIcon className="w-4 h-4" />
-            <span>Plan A: Pengaturan Link Live Google Sheets</span>
+            <span>Modul 1: Pengaturan Link Live Google Sheets</span>
           </button>
         </div>
 
@@ -441,7 +440,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
             </div>
           )}
 
-          {/* TAB 1: PLAN B - LOCAL CSV UPLOAD */}
+          {/* TAB 1: Modul 2 - LOCAL CSV UPLOAD */}
           {activeTab === 'upload' && (
             <div className="space-y-6">
               {/* Privacy Guarantee Banner */}
@@ -584,23 +583,9 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
             </div>
           )}
 
-          {/* TAB 2: PLAN A - SETTINGS & LIVE GOOGLE SHEET CSV LINK */}
+          {/* TAB 2: MODUL 1 - SETTINGS & LIVE GOOGLE SHEET CSV LINK */}
           {activeTab === 'settings' && (
             <div className="space-y-6">
-              {/* How it works explanation */}
-              <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-4 text-xs sm:text-sm text-amber-950 space-y-2">
-                <div className="flex items-center gap-2 font-bold text-amber-900">
-                  <Info className="w-5 h-5 text-amber-700 shrink-0" />
-                  <span>Mengapa link form biasa (docs.google.com/forms/...) tidak bisa langsung ditarik otomatis?</span>
-                </div>
-                <p className="leading-relaxed">
-                  Google Forms secara sengaja <strong>mengunci akses publik terhadap hasil respon</strong> demi privasi dan keamanan responden. Pengunjung link form publik hanya melihat halaman pertanyaan kosong.
-                </p>
-                <p className="leading-relaxed">
-                  <strong>Solusi Praktis:</strong> Anda dapat membuat <em>Tautan Publikasi CSV Google Sheets</em> dalam 3 klik tanpa API key ataupun backend scraper berbayar.
-                </p>
-              </div>
-
               {/* 3-Step Guide */}
               <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3">
                 <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">

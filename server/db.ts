@@ -316,7 +316,8 @@ class DatabaseStore {
       (u) => u.id === userIdOrUsername || u.username.toLowerCase() === userIdOrUsername.toLowerCase()
     );
     if (!user) return false;
-    user.password = encryptPassword(newPass);
+    user.password = hashPassword(newPass);
+    user.token_version = (user.token_version || 1) + 1; // Immediate session revocation
     this.persistToDisk();
     return true;
   }
@@ -331,11 +332,11 @@ class DatabaseStore {
     const user = this.users.find((u) => u.username.toLowerCase() === trimmedUser);
     if (!user || !user.password) return null;
 
-    // Check with verifyPassword (supports encrypted and plain text)
+    // Check with verifyPassword (supports scrypt, encrypted, and legacy salt:hash)
     const isValid = verifyPassword(trimmedPass, user.password);
     if (isValid) {
-      if (!user.password.startsWith('enc:')) {
-        user.password = encryptPassword(trimmedPass);
+      if (!user.password.startsWith('scrypt:')) {
+        user.password = hashPassword(trimmedPass);
         this.persistToDisk();
       }
       return user;
@@ -349,7 +350,7 @@ class DatabaseStore {
       kakeriska: 'Eriska123',
     };
     if (presetDefaults[trimmedUser] && presetDefaults[trimmedUser] === trimmedPass) {
-      user.password = encryptPassword(trimmedPass);
+      user.password = hashPassword(trimmedPass);
       this.persistToDisk();
       return user;
     }

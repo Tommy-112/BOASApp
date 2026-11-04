@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
@@ -12,6 +14,14 @@ import { computeCaregiverWeeklyWorkDays } from './src/utils/shiftCoverage.ts';
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
+
+  // Defensive HTTP security headers
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginEmbedderPolicy: false,
+    })
+  );
 
   // 7. Configure CORS with allowed origins and support for Cloudflare Pages / reverse proxies
   app.use(cors({
@@ -78,7 +88,13 @@ async function startServer() {
     const verified = verifyAuthToken(token);
     if (verified && verified.id) {
       const realUser = db.getUsers().find((u) => u.id === verified.id);
-      if (realUser) return realUser;
+      if (realUser) {
+        // Enforce token revocation if user password changed or token_version was incremented
+        if (verified.token_version !== undefined && verified.token_version !== (realUser.token_version || 1)) {
+          return null;
+        }
+        return realUser;
+      }
     }
 
     return null;
@@ -129,27 +145,87 @@ async function startServer() {
     next();
   };
 
-  // Auth Endpoints
+  // In-memory brute force protection tracking (IP + Username)
+  const loginAttemptsStore = new Map<string, { count: number; lockedUntil: number }>();
+  const MAX_LOGIN_ATTEMPTS = 5;
+  const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes lockout
+
+  const forgotPasswordLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: 'Peringatan Keamanan: Terlalu banyak permintaan reset password. Silakan coba lagi setelah 15 menit.',
+      });
+    },
+  });
+
+  // Auth Endpoints: Login with active brute-force protection and progressive warnings
   app.post('/api/auth/login', (req, res) => {
     const { username, password } = req.body || {};
     const trimmedUser = String(username || '').trim();
     const trimmedPass = String(password || '');
 
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const attemptKey = `${clientIp}:${trimmedUser.toLowerCase()}`;
+    const now = Date.now();
+    const attemptData = loginAttemptsStore.get(attemptKey);
+
+    // Check if account/IP is currently locked
+    if (attemptData && attemptData.lockedUntil > now) {
+      const remainingMinutes = Math.ceil((attemptData.lockedUntil - now) / 60000);
+      return res.status(429).json({
+        success: false,
+        error: `Peringatan Keamanan: Akun dikunci sementara karena terlalu banyak percobaan login yang gagal. Silakan tunggu ${remainingMinutes} menit lagi sebelum mencoba kembali.`,
+        locked: true,
+        retryAfterMinutes: remainingMinutes,
+      });
+    }
+
     const matched = db.verifyUserCredentials(trimmedUser, trimmedPass);
 
     if (!matched) {
-      return res.status(401).json({
-        success: false,
-        error: 'Username atau password salah.',
-      });
+      const currentAttempts = (attemptData && attemptData.lockedUntil <= now ? 0 : attemptData?.count || 0) + 1;
+      const remaining = Math.max(0, MAX_LOGIN_ATTEMPTS - currentAttempts);
+
+      if (currentAttempts >= MAX_LOGIN_ATTEMPTS) {
+        loginAttemptsStore.set(attemptKey, { count: currentAttempts, lockedUntil: now + LOCKOUT_DURATION_MS });
+        db.recordAuditLog(
+          trimmedUser || 'Unknown',
+          'counselor',
+          'UPDATE',
+          'Audit Trail',
+          `Peringatan Keamanan: Percobaan login gagal mencapai batas maksimal (5 kali) dari IP ${clientIp}. Akun dikunci 15 menit.`
+        );
+        return res.status(429).json({
+          success: false,
+          error: 'Peringatan Keamanan: Terlalu banyak percobaan login yang gagal. Akun dikunci sementara demi keamanan. Silakan tunggu 15 menit sebelum mencoba kembali.',
+          locked: true,
+          retryAfterMinutes: 15,
+        });
+      } else {
+        loginAttemptsStore.set(attemptKey, { count: currentAttempts, lockedUntil: 0 });
+        return res.status(401).json({
+          success: false,
+          error: `Username atau password salah. Peringatan: Sisa ${remaining} percobaan sebelum akun dikunci sementara.`,
+          remainingAttempts: remaining,
+        });
+      }
     }
+
+    // Success: clear failed attempts
+    loginAttemptsStore.delete(attemptKey);
 
     const safeUser = db.sanitizeUser(matched);
     const token = createAuthToken(safeUser);
     res.cookie('boas_auth_token', token, {
       path: '/',
       sameSite: 'lax',
-      httpOnly: false,
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
     });
     db.recordAuditLog(
       matched.name,
@@ -386,8 +462,8 @@ async function startServer() {
     res.json({ success: true, message: `Akun ${targetUser.username} berhasil dihapus.` });
   });
 
-  // Forgot password request from login screen (unauthenticated)
-  app.post('/api/auth/forgot-password', (req, res) => {
+  // Forgot password request from login screen (unauthenticated) - rate limited and enumeration protected
+  app.post('/api/auth/forgot-password', forgotPasswordLimiter, (req, res) => {
     const { username, email, catatan } = req.body || {};
     const inputVal = String(username || email || '').trim();
 
@@ -401,30 +477,41 @@ async function startServer() {
         (u.email && u.email.toLowerCase() === inputVal.toLowerCase())
     );
 
-    const resetReq: PasswordResetRequest = {
-      id: generateSecureId('rst'),
-      username: matchedUser ? matchedUser.username : inputVal,
-      nama: matchedUser ? matchedUser.name : inputVal,
-      email: matchedUser ? matchedUser.email : (inputVal.includes('@') ? inputVal : ''),
-      mode: matchedUser ? matchedUser.mode : 'ALL',
-      status: 'Menunggu Reset',
-      catatan: catatan || 'Permintaan reset password diajukan dari halaman login.',
-      created_at: new Date().toISOString(),
-    };
+    if (matchedUser) {
+      const resetReq: PasswordResetRequest = {
+        id: generateSecureId('rst'),
+        username: matchedUser.username,
+        nama: matchedUser.name,
+        email: matchedUser.email || (inputVal.includes('@') ? inputVal : ''),
+        mode: matchedUser.mode,
+        status: 'Menunggu Reset',
+        catatan: catatan || 'Permintaan reset password diajukan dari halaman login.',
+        created_at: new Date().toISOString(),
+      };
 
-    db.createPasswordResetRequest(resetReq);
-    db.recordAuditLog(
-      resetReq.username,
-      'boas_counselor',
-      'UPDATE',
-      'Audit Trail',
-      `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${resetReq.mode}). Notifikasi dikirimkan ke Admin BOAS (Kak Grace, Kak Lael) & Admin RUTH (Kak Conny, Kak Lael).`
-    );
+      db.createPasswordResetRequest(resetReq);
+      db.recordAuditLog(
+        resetReq.username,
+        'counselor',
+        'UPDATE',
+        'Audit Trail',
+        `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${resetReq.mode}). Notifikasi diteruskan ke Administrator yayasan.`
+      );
+    } else {
+      // Record audit log of lookup on unregistered identifier for security monitoring
+      db.recordAuditLog(
+        inputVal.slice(0, 50),
+        'counselor',
+        'READ',
+        'Audit Trail',
+        `Percobaan pengajuan reset password untuk username/email tidak terdaftar: "${inputVal.slice(0, 50)}"`
+      );
+    }
 
+    // Always respond with a generic success message without leaking account existence or user object
     res.json({
       success: true,
-      message: `Permintaan reset password untuk "${resetReq.username}" telah terkirim. Admin BOAS (Kak Grace, Kak Lael) dan Admin RUTH (Kak Conny, Kak Lael) telah menerima notifikasi reset password.`,
-      request: resetReq,
+      message: `Permintaan reset password untuk "${inputVal}" telah diproses. Notifikasi telah diteruskan kepada Administrator sistem.`,
     });
   });
 

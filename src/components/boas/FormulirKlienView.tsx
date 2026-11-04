@@ -83,8 +83,8 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
    * DEVELOPER GFORM INTEGRATION HOOK
    * =============================================================================
    * Membuka Modal Integrasi Google Form yang mendukung:
-   * - Plan B: Upload CSV dari PC (Lokal, aman tanpa upload ke database luar)
-   * - Plan A: Live URL Google Sheets CSV (Pengaturan tautan live publikasi web)
+   * - Modul 2: Upload CSV dari PC (Lokal, aman tanpa upload ke database luar)
+   * - Modul 1: Live URL Google Sheets CSV (Pengaturan tautan live publikasi web)
    * =============================================================================
    */
   const handleSyncGForm = () => {
@@ -1463,7 +1463,7 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
         />
       )}
 
-      {/* Google Form Integration Modal (Plan A: Live URL & Plan B: Local CSV Upload) */}
+      {/* Google Form Integration Modal (Modul 1: Live URL & Modul 2: Local CSV Upload) */}
       <GoogleFormIntegrationModal
         isOpen={isGFormModalOpen}
         onClose={() => setIsGFormModalOpen(false)}

@@ -84,6 +84,7 @@ export interface UserAccount {
   account_type?: 'admin' | 'counselor' | 'babysitter' | string;
   created_at?: string;
   permissions?: UserPermissions;
+  token_version?: number;
 }
 
 export interface PasswordResetRequest {
