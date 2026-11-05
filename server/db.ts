@@ -148,6 +148,44 @@ class DatabaseStore {
     if (!loaded) {
       this.seedInitialData();
     }
+    // Graceful shutdown hooks: prevent recent memory state loss on container reboot or SIGTERM
+    process.on('SIGTERM', () => this.persistToDiskSync());
+    process.on('SIGINT', () => this.persistToDiskSync());
+    process.on('beforeExit', () => this.persistToDiskSync());
+  }
+
+  /**
+   * Synchronously flushes in-memory state to disk immediately (e.g. on SIGTERM/beforeExit)
+   */
+  public persistToDiskSync() {
+    if (this.saveDebounceTimer) {
+      clearTimeout(this.saveDebounceTimer);
+      this.saveDebounceTimer = null;
+    }
+    try {
+      const data = {
+        penjadwalanKlien: this.penjadwalanKlien,
+        calonKonselor: this.calonKonselor,
+        daftarKonselor: this.daftarKonselor,
+        foldersKlien: this.foldersKlien,
+        laporanSesiKonseling: this.laporanSesiKonseling,
+        formulirKlien: this.formulirKlien,
+        arsipBoas: this.arsipBoas,
+        dataPengasuh: this.dataPengasuh,
+        dataBayi: this.dataBayi,
+        jadwalPengasuh: this.jadwalPengasuh,
+        arsipRuth: this.arsipRuth,
+        auditLogs: this.auditLogs,
+        backups: this.backups,
+        users: this.users,
+        passwordResetRequests: this.passwordResetRequests,
+      };
+      const tempPath = `${this.storageFilePath}.${Date.now()}.tmp`;
+      fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
+      fs.renameSync(tempPath, this.storageFilePath);
+    } catch (err) {
+      console.warn('[DB] Could not persist database to disk:', err);
+    }
   }
 
   /**
@@ -158,30 +196,7 @@ class DatabaseStore {
       clearTimeout(this.saveDebounceTimer);
     }
     this.saveDebounceTimer = setTimeout(() => {
-      try {
-        const data = {
-          penjadwalanKlien: this.penjadwalanKlien,
-          calonKonselor: this.calonKonselor,
-          daftarKonselor: this.daftarKonselor,
-          foldersKlien: this.foldersKlien,
-          laporanSesiKonseling: this.laporanSesiKonseling,
-          formulirKlien: this.formulirKlien,
-          arsipBoas: this.arsipBoas,
-          dataPengasuh: this.dataPengasuh,
-          dataBayi: this.dataBayi,
-          jadwalPengasuh: this.jadwalPengasuh,
-          arsipRuth: this.arsipRuth,
-          auditLogs: this.auditLogs,
-          backups: this.backups,
-          users: this.users,
-          passwordResetRequests: this.passwordResetRequests,
-        };
-        const tempPath = `${this.storageFilePath}.${Date.now()}.tmp`;
-        fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
-        fs.renameSync(tempPath, this.storageFilePath);
-      } catch (err) {
-        console.warn('[DB] Could not persist database to disk:', err);
-      }
+      this.persistToDiskSync();
     }, 200);
   }
 
@@ -342,35 +357,37 @@ class DatabaseStore {
       return user;
     }
 
-    // Direct fallback for default preset users in case disk storage has a stale hash
-    const presetDefaults: Record<string, string> = {
-      kaklael: 'Lael123',
-      kakgrace: 'Grace123',
-      kakconny: 'Conny123',
-      kakeriska: 'Eriska123',
-    };
-    if (presetDefaults[trimmedUser] && presetDefaults[trimmedUser] === trimmedPass) {
-      user.password = hashPassword(trimmedPass);
-      this.persistToDisk();
-      return user;
-    }
-
     return null;
   }
 
   public updateUser(userId: string, updates: Partial<UserAccount>): UserAccount | null {
     const user = this.users.find((u) => u.id === userId);
     if (!user) return null;
-    if (updates.role) user.role = updates.role;
-    if (updates.mode) user.mode = updates.mode;
+    let privilegeChanged = false;
+    if (updates.role && updates.role !== user.role) {
+      user.role = updates.role;
+      privilegeChanged = true;
+    }
+    if (updates.mode && updates.mode !== user.mode) {
+      user.mode = updates.mode;
+      privilegeChanged = true;
+    }
+    if (updates.account_type && updates.account_type !== user.account_type) {
+      user.account_type = updates.account_type;
+      privilegeChanged = true;
+    }
     if (updates.name) user.name = updates.name;
     if (updates.email !== undefined) user.email = updates.email;
-    if (updates.account_type) user.account_type = updates.account_type;
     if (updates.permissions) {
       user.permissions = {
         ...user.permissions,
         ...updates.permissions,
       };
+      privilegeChanged = true;
+    }
+    if (privilegeChanged) {
+      // Invalidate active session tokens immediately so privilege changes apply immediately across all client devices
+      user.token_version = (user.token_version || 1) + 1;
     }
     this.persistToDisk();
     return this.sanitizeUser(user);
@@ -403,7 +420,7 @@ class DatabaseStore {
     req.resolved_at = new Date().toISOString();
     req.resolved_by = resolvedBy;
     if (newPassword) {
-      req.new_password = newPassword;
+      // Securely update user password without leaking new password in cleartext on the request object
       this.updateUserPassword(req.username, newPassword);
     }
     this.persistToDisk();
@@ -627,7 +644,13 @@ class DatabaseStore {
     if (idx === -1) return false;
 
     const item = this.arsipBoas.splice(idx, 1)[0];
-    const restoredRecord = { ...item.data, updated_at: new Date().toISOString() };
+    const cleanData = { ...(item.data || {}) };
+    delete (cleanData as any).data_hash;
+    (cleanData as any).updated_at = new Date().toISOString();
+    const restoredRecord: any = {
+      ...cleanData,
+      data_hash: computeRecordHash(cleanData as any),
+    };
 
     switch (item.category) {
       case 'Penjadwalan Klien':
@@ -759,7 +782,13 @@ class DatabaseStore {
     if (idx === -1) return false;
 
     const item = this.arsipRuth.splice(idx, 1)[0];
-    const restoredRecord = { ...item.data, updated_at: new Date().toISOString() };
+    const cleanData = { ...(item.data || {}) };
+    delete (cleanData as any).data_hash;
+    (cleanData as any).updated_at = new Date().toISOString();
+    const restoredRecord: any = {
+      ...cleanData,
+      data_hash: computeRecordHash(cleanData as any),
+    };
 
     switch (item.category) {
       case 'Data Pengasuh':

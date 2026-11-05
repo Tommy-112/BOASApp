@@ -1,14 +1,17 @@
 import crypto from 'node:crypto';
 
-const SYSTEM_SALT = process.env.SYSTEM_SALT || process.env.SECURITY_SALT || 'boas-ruth-secure-salt-2026';
+// Cryptographic secret initialization: If in production without explicit env variables,
+// generate runtime random secrets to prevent token forgery using publicly known defaults.
+const isProd = process.env.NODE_ENV === 'production';
+const SYSTEM_SALT = process.env.SYSTEM_SALT || process.env.SECURITY_SALT || (isProd ? crypto.randomBytes(32).toString('hex') : 'boas-ruth-secure-salt-2026');
 const BACKUP_PASSPHRASE = process.env.BACKUP_PASSPHRASE || 'boas-ruth-backup-key';
-const JWT_SECRET = process.env.JWT_SECRET || process.env.AUTH_SECRET || SYSTEM_SALT;
+const JWT_SECRET = process.env.JWT_SECRET || process.env.AUTH_SECRET || (isProd ? crypto.randomBytes(32).toString('hex') : SYSTEM_SALT);
 
 // 32-byte key derived deterministically from SYSTEM_SALT for legacy AES-256-GCM decryption
 const PWD_CIPHER_KEY = crypto.scryptSync(SYSTEM_SALT, 'boas-pwd-salt-v1', 32);
 
-if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || !process.env.SYSTEM_SALT)) {
-  console.warn('[SECURITY WARNING] Production environment running without custom JWT_SECRET or SYSTEM_SALT! Set these in environment variables.');
+if (isProd && (!process.env.JWT_SECRET || !process.env.SYSTEM_SALT)) {
+  console.warn('[SECURITY] Running in production with randomized runtime secrets. Set SYSTEM_SALT and JWT_SECRET env vars for persistent multi-instance tokens.');
 }
 
 /**
