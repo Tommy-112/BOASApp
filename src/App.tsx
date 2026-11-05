@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { authFetch as fetch } from './utils/authFetch';
 import { Navbar } from './components/Navbar';
 import { PenjadwalanKlienView } from './components/boas/PenjadwalanKlienView';
 import { DaftarKonselorView } from './components/boas/DaftarKonselorView';
@@ -35,6 +34,8 @@ import {
 } from './types';
 
 import { 
+  ShieldCheck, 
+  Lock, 
   AlertCircle,
   CheckCircle2,
   Eye,
@@ -329,7 +330,7 @@ export default function App() {
     setIsLoggingIn(true);
 
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await authFetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -342,11 +343,6 @@ export default function App() {
       if (res.ok && data.success && data.user) {
         if (data.token) {
           localStorage.setItem('boas_auth_token', data.token);
-          try {
-            document.cookie = `boas_auth_token=${encodeURIComponent(data.token)}; path=/; SameSite=Lax`;
-          } catch {
-            // Ignore cookie errors in sandboxed iframes
-          }
         }
         const loggedInUser: UserAccount = {
           ...data.user,
@@ -374,11 +370,6 @@ export default function App() {
 
   const handleLogout = () => {
     localStorage.removeItem('boas_auth_token');
-    try {
-      document.cookie = 'boas_auth_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
-    } catch {
-      // Ignore cookie errors
-    }
     setIsAuthenticated(false);
     setLoginUsername('');
     setLoginPassword('');
@@ -391,7 +382,7 @@ export default function App() {
     if (!forgotUsernameInput.trim()) return;
     setIsSubmittingForgot(true);
     try {
-      const res = await fetch('/api/auth/forgot-password', {
+      const res = await authFetch('/api/auth/forgot-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -408,7 +399,7 @@ export default function App() {
         data.message || 'Permintaan reset password telah berhasil dikirim ke Admin BOAS (Kak Grace, Kak Lael) dan Admin RUTH (Kak Conny, Kak Lael).'
       );
       // reload requests so notifications update
-      const reqRes = await fetch('/api/auth/password-reset-requests');
+      const reqRes = await authFetch('/api/auth/password-reset-requests');
       if (reqRes.ok) {
         const reqData = await reqRes.json();
         if (reqData.requests) setPasswordResetRequests(reqData.requests);
@@ -510,12 +501,26 @@ export default function App() {
     setActiveTab(tab);
   };
 
+  const authFetch = (url: string, init?: RequestInit) => {
+    const token = localStorage.getItem('boas_auth_token');
+    const existingHeaders = (init?.headers || {}) as Record<string, string>;
+    const headers: Record<string, string> = {
+      ...existingHeaders,
+      'x-user-role': currentUser.role,
+      'x-user-id': currentUser.id,
+    };
+    if (token) {
+      headers['Authorization'] = Bearer ;
+    }
+    return fetch(url, { ...init, headers });
+  };
+
   const canEdit = currentUser.role !== 'security_auditor';
 
   // --- BOAS API Operations ---
   const handleAddPenjadwalanKlien = async (item: any) => {
     try {
-      const res = await fetch('/api/boas/penjadwalan-klien', {
+      const res = await authFetch('/api/boas/penjadwalan-klien', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -533,7 +538,7 @@ export default function App() {
 
   const handleEditPenjadwalanKlien = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/boas/penjadwalan-klien/${id}`, {
+      const res = await authFetch(`/api/boas/penjadwalan-klien/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -551,7 +556,7 @@ export default function App() {
 
   const handleDeletePenjadwalanKlien = async (id: string, reason?: string) => {
     try {
-      const res = await fetch(`/api/boas/penjadwalan-klien/${id}`, {
+      const res = await authFetch(`/api/boas/penjadwalan-klien/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason }),
@@ -570,7 +575,7 @@ export default function App() {
   // Calon Konselor
   const handleAddCalon = async (item: any) => {
     try {
-      const res = await fetch('/api/boas/calon-konselor', {
+      const res = await authFetch('/api/boas/calon-konselor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -588,7 +593,7 @@ export default function App() {
 
   const handleEditCalon = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/boas/calon-konselor/${id}`, {
+      const res = await authFetch(`/api/boas/calon-konselor/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -610,7 +615,7 @@ export default function App() {
 
   const handleDeleteCalon = async (id: string, reason?: string) => {
     try {
-      const res = await fetch(`/api/boas/calon-konselor/${id}`, {
+      const res = await authFetch(`/api/boas/calon-konselor/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason }),
@@ -629,7 +634,7 @@ export default function App() {
   // Daftar Konselor (Resmi)
   const handleAddDaftarKonselor = async (item: any) => {
     try {
-      const res = await fetch('/api/boas/daftar-konselor', {
+      const res = await authFetch('/api/boas/daftar-konselor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -651,7 +656,7 @@ export default function App() {
 
   const handleEditDaftarKonselor = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/boas/daftar-konselor/${id}`, {
+      const res = await authFetch(`/api/boas/daftar-konselor/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -673,7 +678,7 @@ export default function App() {
 
   const handleDeleteDaftarKonselor = async (id: string, reason?: string) => {
     try {
-      const res = await fetch(`/api/boas/daftar-konselor/${id}`, {
+      const res = await authFetch(`/api/boas/daftar-konselor/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason }),
@@ -692,7 +697,7 @@ export default function App() {
   // Folder Klien
   const handleAddFolder = async (folder: any) => {
     try {
-      const res = await fetch('/api/boas/folders-klien', {
+      const res = await authFetch('/api/boas/folders-klien', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item: folder, actor: currentUser }),
@@ -710,7 +715,7 @@ export default function App() {
 
   const handleDeleteFolder = async (folderId: string) => {
     try {
-      const res = await fetch(`/api/boas/folders-klien/${folderId}`, {
+      const res = await authFetch(`/api/boas/folders-klien/${folderId}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser }),
@@ -729,7 +734,7 @@ export default function App() {
   // Laporan Sesi Konseling
   const handleAddLaporanSesi = async (item: any) => {
     try {
-      const res = await fetch('/api/boas/laporan-sesi-konseling', {
+      const res = await authFetch('/api/boas/laporan-sesi-konseling', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -747,7 +752,7 @@ export default function App() {
 
   const handleEditLaporanSesi = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/boas/laporan-sesi-konseling/${id}`, {
+      const res = await authFetch(`/api/boas/laporan-sesi-konseling/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -765,7 +770,7 @@ export default function App() {
 
   const handleDeleteLaporanSesi = async (id: string, reason?: string) => {
     try {
-      const res = await fetch(`/api/boas/laporan-sesi-konseling/${id}`, {
+      const res = await authFetch(`/api/boas/laporan-sesi-konseling/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason }),
@@ -784,7 +789,7 @@ export default function App() {
   // Formulir Klien (GForm Intake)
   const handleAddFormulirKlien = async (item: any) => {
     try {
-      const res = await fetch('/api/boas/formulir-klien', {
+      const res = await authFetch('/api/boas/formulir-klien', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -802,7 +807,7 @@ export default function App() {
 
   const handleEditFormulirKlien = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/boas/formulir-klien/${id}`, {
+      const res = await authFetch(`/api/boas/formulir-klien/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -820,7 +825,7 @@ export default function App() {
 
   const handleDeleteFormulirKlien = async (id: string, reason?: string) => {
     try {
-      const res = await fetch(`/api/boas/formulir-klien/${id}`, {
+      const res = await authFetch(`/api/boas/formulir-klien/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason }),
@@ -838,7 +843,7 @@ export default function App() {
 
   const handleSyncGForm = async (): Promise<{ success: boolean; pulledCount: number }> => {
     try {
-      const res = await fetch('/api/boas/formulir-klien/sync-gform', {
+      const res = await authFetch('/api/boas/formulir-klien/sync-gform', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser }),
@@ -859,7 +864,7 @@ export default function App() {
   // --- RUTH API Operations ---
   const handleAddPengasuh = async (item: any) => {
     try {
-      const res = await fetch('/api/ruth/pengasuh', {
+      const res = await authFetch('/api/ruth/pengasuh', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -877,7 +882,7 @@ export default function App() {
 
   const handleEditPengasuh = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/ruth/pengasuh/${id}`, {
+      const res = await authFetch(`/api/ruth/pengasuh/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -895,7 +900,7 @@ export default function App() {
 
   const handleDeletePengasuh = async (id: string, reason?: string) => {
     try {
-      const res = await fetch(`/api/ruth/pengasuh/${id}`, {
+      const res = await authFetch(`/api/ruth/pengasuh/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason }),
@@ -914,7 +919,7 @@ export default function App() {
   // Bayi
   const handleAddBayi = async (item: any) => {
     try {
-      const res = await fetch('/api/ruth/bayi', {
+      const res = await authFetch('/api/ruth/bayi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -932,7 +937,7 @@ export default function App() {
 
   const handleEditBayi = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/ruth/bayi/${id}`, {
+      const res = await authFetch(`/api/ruth/bayi/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -950,7 +955,7 @@ export default function App() {
 
   const handleDeleteBayi = async (id: string, reason?: string, withoutTrace?: boolean) => {
     try {
-      const res = await fetch(`/api/ruth/bayi/${id}`, {
+      const res = await authFetch(`/api/ruth/bayi/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason, withoutTrace }),
@@ -969,7 +974,7 @@ export default function App() {
   // Jadwal Pengasuh
   const handleAddJadwal = async (item: any) => {
     try {
-      const res = await fetch('/api/ruth/jadwal', {
+      const res = await authFetch('/api/ruth/jadwal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, actor: currentUser }),
@@ -987,7 +992,7 @@ export default function App() {
 
   const handleEditJadwal = async (id: string, updates: any) => {
     try {
-      const res = await fetch(`/api/ruth/jadwal/${id}`, {
+      const res = await authFetch(`/api/ruth/jadwal/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates, actor: currentUser }),
@@ -1005,7 +1010,7 @@ export default function App() {
 
   const handleDeleteJadwal = async (id: string, reason?: string) => {
     try {
-      const res = await fetch(`/api/ruth/jadwal/${id}`, {
+      const res = await authFetch(`/api/ruth/jadwal/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser, reason }),
@@ -1024,7 +1029,7 @@ export default function App() {
   // --- Archive Handlers (BOAS & RUTH) ---
   const handleRestoreBoas = async (id: string) => {
     try {
-      const res = await fetch(`/api/boas/arsip/${id}/restore`, {
+      const res = await authFetch(`/api/boas/arsip/${id}/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser }),
@@ -1044,7 +1049,7 @@ export default function App() {
 
   const handlePermanentDeleteBoas = async (id: string) => {
     try {
-      const res = await fetch(`/api/boas/arsip/${id}`, {
+      const res = await authFetch(`/api/boas/arsip/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser }),
@@ -1064,7 +1069,7 @@ export default function App() {
 
   const handleRestoreRuth = async (id: string) => {
     try {
-      const res = await fetch(`/api/ruth/arsip/${id}/restore`, {
+      const res = await authFetch(`/api/ruth/arsip/${id}/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser }),
@@ -1084,7 +1089,7 @@ export default function App() {
 
   const handlePermanentDeleteRuth = async (id: string) => {
     try {
-      const res = await fetch(`/api/ruth/arsip/${id}`, {
+      const res = await authFetch(`/api/ruth/arsip/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: currentUser }),
@@ -1104,7 +1109,7 @@ export default function App() {
 
   // --- Security API Operations (Admin Only) ---
   const handleCreateBackup = async (passphrase: string) => {
-    const res = await fetch('/api/security/backup', {
+    const res = await authFetch('/api/security/backup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passphrase, actor: currentUser }),
@@ -1119,7 +1124,7 @@ export default function App() {
   };
 
   const handleRestoreBackup = async (encryptedData: any, passphrase: string) => {
-    const res = await fetch('/api/security/restore', {
+    const res = await authFetch('/api/security/restore', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ encryptedData, passphrase, actor: currentUser }),
@@ -1134,7 +1139,7 @@ export default function App() {
   };
 
   const handleVerifyIntegrity = async () => {
-    const res = await fetch('/api/security/verify-integrity');
+    const res = await authFetch('/api/security/verify-integrity');
     const data = await res.json();
     if (data.success) {
       showToast('Audit integritas selesai: 100% Valid');
@@ -1429,7 +1434,7 @@ export default function App() {
         {/* Bottom Middle: Copyright */}
         <footer className="w-full text-center pb-1 z-10">
           <p className="text-xs font-semibold text-gray-700 bg-white/80 backdrop-blur-xs inline-block px-4 py-1.5 rounded-full border border-gray-200/80 shadow-2xs">
-            &copy; {new Date().getFullYear()} BOAS & RUTH. All rights reserved.
+            � {new Date().getFullYear()} BOAS & RUTH. All rights reserved.
           </p>
         </footer>
       </div>
@@ -1688,10 +1693,20 @@ export default function App() {
       {/* Clean Footer */}
       <footer className="bg-white border-t border-gray-200 mt-auto py-5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center text-xs text-gray-500">
+          <div className="flex flex-col sm:flex-row items-center justify-between text-xs text-gray-500 gap-2">
             <p>
-              &copy; {new Date().getFullYear()} Sistem Informasi Terpadu Yayasan BOAS & RUTH. All rights reserved.
+              &copy; {new Date().getFullYear()} Sistem Informasi Terpadu Yayasan BOAS & RUTH.
             </p>
+            <div className="flex items-center space-x-4">
+              <span className="flex items-center space-x-1">
+                <Lock className="w-3.5 h-3.5 text-[#3E0F8D]" />
+                <span>Enkripsi Database</span>
+              </span>
+              <span className="flex items-center space-x-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Integritas Terverifikasi</span>
+              </span>
+            </div>
           </div>
         </div>
       </footer>
