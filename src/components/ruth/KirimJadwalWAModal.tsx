@@ -134,12 +134,40 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
       if (shiftsOnDay.length > 0) {
         shiftsOnDay.forEach((shift) => {
           totalShifts++;
-          const shiftType = shift.shift || 'Shift Jaga';
-          const timeRange = shift.jam_shift || shift.shift_jam_manual || '07:00 - 15:00';
-          let shiftLine = `*${dayName}, ${humanDate}*: ${shiftType} (${timeRange})`;
 
-          // Bayi yang diasuh
-          const babiesList = [shift.bayi_1, shift.bayi_2, shift.bayi_3].filter(Boolean) as string[];
+          // Format clean shift label without duplicating hours or shift name
+          const rawShift = (shift.shift || '').trim();
+          const rawTime = (shift.jam_shift || shift.shift_jam_manual || '').trim();
+          let formattedShiftLabel = 'Shift Jaga';
+
+          const timeRegex = /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/;
+          const matchShift = rawShift.match(timeRegex);
+
+          if (!rawShift && !rawTime) {
+            formattedShiftLabel = 'Shift Jaga (07:00 - 15:00)';
+          } else if (!rawTime) {
+            formattedShiftLabel = rawShift;
+          } else if (!rawShift) {
+            formattedShiftLabel = rawTime;
+          } else if (rawShift.toLowerCase() === rawTime.toLowerCase()) {
+            formattedShiftLabel = rawShift;
+          } else if (matchShift) {
+            // rawShift already contains the time e.g. "Pagi (07:00 - 15:00)"
+            formattedShiftLabel = rawShift;
+          } else if (rawTime.toLowerCase().includes(rawShift.toLowerCase())) {
+            formattedShiftLabel = rawTime;
+          } else if (rawShift.toLowerCase().includes(rawTime.toLowerCase())) {
+            formattedShiftLabel = rawShift;
+          } else if (rawTime.startsWith('(') && rawTime.endsWith(')')) {
+            formattedShiftLabel = `${rawShift} ${rawTime}`;
+          } else {
+            formattedShiftLabel = `${rawShift} (${rawTime})`;
+          }
+
+          let shiftLine = `*${dayName}, ${humanDate}*: ${formattedShiftLabel}`;
+
+          // Bayi yang diasuh (remove duplicates)
+          const babiesList = Array.from(new Set([shift.bayi_1, shift.bayi_2, shift.bayi_3].filter(Boolean))) as string[];
           const babiesText = babiesList.length > 0 ? babiesList.join(', ') : '-';
           shiftLine += `\n   - Bayi: ${babiesText}`;
 
@@ -320,7 +348,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                       onClick={() => setSearchQuery('')}
                       className="absolute right-2.5 top-2 text-gray-400 hover:text-gray-600 text-xs"
                     >
-                      ✕
+                      ?
                     </button>
                   )}
                 </div>
@@ -335,7 +363,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                         : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
-                    {filterShiftOnly ? '✓ Hanya yang Ada Shift' : 'Semua Pengasuh'}
+                    {filterShiftOnly ? '? Hanya yang Ada Shift' : 'Semua Pengasuh'}
                   </button>
                 </div>
               </div>
@@ -392,7 +420,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                                 <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
                                 <span>{pengasuh.no_wa || 'Belum ada nomor WA'}</span>
                               </span>
-                              <span>•</span>
+                              <span>�</span>
                               <span>Tipe: {pengasuh.tipe || 'Tetap'}</span>
                             </div>
                           </div>
@@ -442,7 +470,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                   <div>
                     <h3 className="text-xs font-black text-gray-900">{currentPengasuh.nama}</h3>
                     <p className="text-[11px] text-gray-500">
-                      Tipe: {currentPengasuh.tipe || 'Tetap'} • Status: {currentPengasuh.status || 'Aktif'}
+                      Tipe: {currentPengasuh.tipe || 'Tetap'} � Status: {currentPengasuh.status || 'Aktif'}
                     </p>
                   </div>
                 </div>
