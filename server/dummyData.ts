@@ -126,15 +126,15 @@ export function generateInitialDummyData() {
 
   // 3. JADWAL PENGASUH (RUTH)
   // Specially configured:
-  // - "Siti Rahmawati" HAS EXACTLY 6 DAYS OF SHIFTS this week (Senin s/d Sabtu) -> Yellow Tracker!
-  // - "Nurul Hidayah" has 5 days of shifts (Senin s/d Jumat) -> Green Tracker!
-  // - "Dewi Sartika" has 4 days of shifts (Senin, Selasa, Kamis, Jumat) -> Green Tracker!
-  // - "Tri Utami" has 3 days of shifts (Rabu, Jumat, Sabtu) -> Green Tracker!
-  // - "Yuliana Sari" has 0 days of shifts (Tersedia) -> Green Tracker!
+  // - Pengasuh 1 HAS EXACTLY 6 DAYS OF SHIFTS this week (Senin s/d Sabtu) -> Yellow Tracker!
+  // - Pengasuh 2 has 5 days of shifts (Senin s/d Jumat) -> Green Tracker!
+  // - Pengasuh 3 has 4 days of shifts (Senin, Selasa, Kamis, Jumat) -> Green Tracker!
+  // - Pengasuh 4 has 3 days of shifts (Rabu, Jumat, Sabtu) -> Green Tracker!
+  // - Pengasuh 5 has 0 days of shifts (Tersedia) -> Green Tracker!
 
   const rawJadwal: Omit<JadwalPengasuh, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[] = [
     // === WEEK 1: 19 Oktober 2026 s/d 25 Oktober 2026 (Current Week in UTC/WIB) ===
-    // Siti Rahmawati: 6 Hari Kerja (Senin, Selasa, Rabu, Kamis, Jumat, Sabtu) -> MINGGU LIBUR (KUNING / 6 HARI)
+    // Pengasuh: 6 Hari Kerja (Senin, Selasa, Rabu, Kamis, Jumat, Sabtu) -> MINGGU LIBUR (KUNING / 6 HARI)
     {
       tanggal: '2026-10-19',
       nama_pengasuh: 'Siti Rahmawati',
@@ -213,9 +213,9 @@ export function generateInitialDummyData() {
       bayi_3: 'Bayi Elora',
       catatan: 'Shift Tambahan ke-6 atas permintaan mandiri pengasuh (Status: Kuning 6 Hari)',
     },
-    // (Minggu 2026-10-25: Libur/OFF untuk Siti Rahmawati)
+    // (Minggu 2026-10-25: Libur/OFF)
 
-    // Nurul Hidayah: 5 Hari Kerja (Senin, Selasa, Rabu, Kamis, Jumat) -> HIJAU (5 HARI)
+    // Pengasuh 2: 5 Hari Kerja (Senin, Selasa, Rabu, Kamis, Jumat) -> HIJAU (5 HARI)
     {
       tanggal: '2026-10-19',
       nama_pengasuh: 'Nurul Hidayah',
@@ -277,7 +277,7 @@ export function generateInitialDummyData() {
       catatan: 'Shift Siang jelang akhir pekan (5 hari aman)',
     },
 
-    // Dewi Sartika: 4 Hari Kerja (Senin, Selasa, Kamis, Jumat) -> HIJAU (4 HARI)
+    // Pengasuh 3: 4 Hari Kerja (Senin, Selasa, Kamis, Jumat) -> HIJAU (4 HARI)
     {
       tanggal: '2026-10-19',
       nama_pengasuh: 'Dewi Sartika',
@@ -327,7 +327,7 @@ export function generateInitialDummyData() {
       catatan: 'Jaga malam akhir pekan',
     },
 
-    // Tri Utami: 3 Hari Kerja (Rabu, Jumat, Sabtu) -> HIJAU (3 HARI)
+    // Pengasuh 4: 3 Hari Kerja (Rabu, Jumat, Sabtu) -> HIJAU (3 HARI)
     {
       tanggal: '2026-10-21',
       nama_pengasuh: 'Tri Utami',
@@ -366,7 +366,7 @@ export function generateInitialDummyData() {
     },
 
     // === WEEK 2: 12 Oktober 2026 s/d 18 Oktober 2026 (Past Week fallback for different timezones) ===
-    // Siti Rahmawati: also 6 days in this week so testing is guaranteed regardless of client timezone!
+    // Pengasuh: also 6 days in this week so testing is guaranteed regardless of client timezone!
     {
       tanggal: '2026-10-12',
       nama_pengasuh: 'Siti Rahmawati',
@@ -439,7 +439,7 @@ export function generateInitialDummyData() {
       bayi_2: 'Bayi Bintang',
       catatan: 'Shift Tambahan ke-6 Siti Rahmawati (Kuning - 6 Hari)',
     },
-    // Nurul Hidayah in Oct 12-18
+    // Week fallback in Oct 12-18
     {
       tanggal: '2026-10-12',
       nama_pengasuh: 'Nurul Hidayah',

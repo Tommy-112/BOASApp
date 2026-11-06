@@ -7,10 +7,10 @@
  * untuk modul BOAS (Konseling Kesehatan Mental) dan RUTH (Pengasuhan Bayi).
  * 
  * 1. HAK AKSES PERAN (UserRole):
- *    - 'admin': Head Admin (Kak Lael).
+ *    - 'admin': Head Admin.
  *    - 'counselor': Konselor Terpadu (BOAS & RUTH sama, tidak dipisahkan).
- *    - 'counselor_boas': Admin BOAS (Kak Grace).
- *    - 'counselor_ruth': Admin RUTH (Kak Conny).
+ *    - 'counselor_boas': Admin BOAS.
+ *    - 'counselor_ruth': Admin RUTH.
  *    - 'ruth_coordinator': Koordinator Pengasuh / Relawan RUTH.
  * 
  * 2. KLASIFIKASI TRIASE KLIEN (StatusTriase):

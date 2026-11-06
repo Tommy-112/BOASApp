@@ -87,11 +87,11 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
   const isCounselorRuth = currentUser.role === 'counselor_ruth';
 
   // Role permissions:
-  // - Head Admin (Kak Lael): Akses seluruh modul
-  // - Konselor BOAS (Kak Eriska): Akses khusus Dashboard Kalender & Laporan Sesi Konseling
+  // - Head Admin: Akses seluruh modul
+  // - Konselor BOAS: Akses khusus Dashboard Kalender & Laporan Sesi Konseling
   // - Konselor Terpadu: Modul klinis & pengasuhan kedua yayasan
-  // - BOAS Admin (Kak Grace): Modul BOAS & Keamanan
-  // - RUTH Admin (Kak Conny): Modul RUTH & Keamanan
+  // - BOAS Admin: Modul BOAS & Keamanan
+  // - RUTH Admin: Modul RUTH & Keamanan
   const canSeeBoas = isSuperAdmin || isBoasCounselor || isUnifiedCounselor || isCounselorBoas;
   const canSeeRuth = !isBoasCounselor && (isSuperAdmin || isUnifiedCounselor || isCounselorRuth);
   const canSeeSecurity = !isBoasCounselor && (isSuperAdmin || isCounselorBoas || isCounselorRuth);

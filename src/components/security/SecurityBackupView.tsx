@@ -119,8 +119,8 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
   const [isResolvingReset, setIsResolvingReset] = useState(false);
 
   // Check if current user is an Admin
-  // BOAS Admin: Kak Grace (counselor_boas), Kak Lael (admin)
-  // RUTH Admin: Kak Conny (counselor_ruth), Kak Lael (admin)
+  // BOAS Admin: counselor_boas, admin
+  // RUTH Admin: counselor_ruth, admin
   const isAdminUser = 
     currentUser.role === 'admin' ||
     currentUser.role === 'counselor_boas' ||

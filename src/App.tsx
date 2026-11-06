@@ -510,7 +510,7 @@ export default function App() {
       'x-user-id': currentUser.id,
     };
     if (token) {
-      headers['Authorization'] = Bearer ;
+      headers['Authorization'] = `Bearer ${token}`;
     }
     return fetch(url, { ...init, headers });
   };
@@ -1663,7 +1663,7 @@ export default function App() {
               />
             )}
 
-            {/* Security & Audit Views - Admin BOAS (Kak Grace, Kak Lael) and Admin RUTH (Kak Conny, Kak Lael) */}
+            {/* Security & Audit Views - Admin BOAS and Admin RUTH */}
             {activeTab === 'security-backup' && (
               currentUser.role === 'admin' ||
               currentUser.role === 'counselor_boas' ||

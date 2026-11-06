@@ -34,10 +34,10 @@ import { generateInitialDummyData } from './dummyData.ts';
  * USER ACCOUNTS & ACCESS CONFIGURATION
  * =============================================================================
  * Konfigurasi Akun Pengguna Sistem (Default Preset):
- * - KakLael  (Password default: Lael123)  -> Role: 'admin' (Head Admin)
- * - KakGrace (Password default: Grace123) -> Role: 'counselor_boas' (BOAS Admin)
- * - KakConny (Password default: Conny123) -> Role: 'counselor_ruth' (RUTH Admin)
- * - KakEriska (Password default: Eriska123)-> Role: 'boas_counselor' (Konselor BOAS)
+ * - Role: 'admin' (Head Admin)
+ * - Role: 'counselor_boas' (BOAS Admin)
+ * - Role: 'counselor_ruth' (RUTH Admin)
+ * - Role: 'boas_counselor' (Konselor BOAS)
  *
  * Catatan Keamanan:
  * Semua password disimpan dalam format salt:hash (scrypt) dan tidak pernah

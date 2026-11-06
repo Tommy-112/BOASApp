@@ -25,47 +25,6 @@ interface KirimJadwalWAModalProps {
   weekLabel?: string;
 }
 
-// Clean helper to prevent doubled shift label and duplicate time strings
-export const formatCleanShift = (rawShift?: string, rawTime?: string): string => {
-  const combined = `${rawShift || ''} ${rawTime || ''}`.trim();
-  if (!combined) {
-    return 'Shift Jaga (07:00 - 15:00)';
-  }
-
-  // 1. Extract first time range like "15:00 - 23:00" or "07:00-15:00"
-  const timePattern = /\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}/;
-  const timeMatch = combined.match(timePattern);
-  const timeRange = timeMatch ? timeMatch[0].trim().replace(/\s*[-–—]\s*/, ' - ') : '';
-
-  // 2. Remove all occurrences of time ranges and parentheses
-  const stripped = combined
-    .replace(new RegExp(timePattern.source, 'g'), ' ')
-    .replace(/[()]/g, ' ')
-    .trim();
-
-  // 3. Deduplicate words case-insensitively (e.g. "Siang Siang" -> "Siang")
-  const words = stripped.split(/\s+/).filter(Boolean);
-  const uniqueWords: string[] = [];
-  words.forEach((w) => {
-    if (!uniqueWords.some((existing) => existing.toLowerCase() === w.toLowerCase())) {
-      uniqueWords.push(w);
-    }
-  });
-
-  const shiftName = uniqueWords.join(' ').trim();
-
-  if (shiftName && timeRange) {
-    return `${shiftName} (${timeRange})`;
-  }
-  if (shiftName) {
-    return shiftName;
-  }
-  if (timeRange) {
-    return timeRange;
-  }
-  return 'Shift Jaga';
-};
-
 export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
   isOpen,
   onClose,
@@ -177,10 +136,33 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
           totalShifts++;
 
           // Format clean shift label without duplicating hours or shift name
-          const formattedShiftLabel = formatCleanShift(
-            shift.shift,
-            shift.jam_shift || shift.shift_jam_manual
-          );
+          const rawShift = (shift.shift || '').trim();
+          const rawTime = (shift.jam_shift || shift.shift_jam_manual || '').trim();
+          let formattedShiftLabel = 'Shift Jaga';
+
+          const timeRegex = /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/;
+          const matchShift = rawShift.match(timeRegex);
+
+          if (!rawShift && !rawTime) {
+            formattedShiftLabel = 'Shift Jaga (07:00 - 15:00)';
+          } else if (!rawTime) {
+            formattedShiftLabel = rawShift;
+          } else if (!rawShift) {
+            formattedShiftLabel = rawTime;
+          } else if (rawShift.toLowerCase() === rawTime.toLowerCase()) {
+            formattedShiftLabel = rawShift;
+          } else if (matchShift) {
+            // rawShift already contains the time e.g. "Pagi (07:00 - 15:00)"
+            formattedShiftLabel = rawShift;
+          } else if (rawTime.toLowerCase().includes(rawShift.toLowerCase())) {
+            formattedShiftLabel = rawTime;
+          } else if (rawShift.toLowerCase().includes(rawTime.toLowerCase())) {
+            formattedShiftLabel = rawShift;
+          } else if (rawTime.startsWith('(') && rawTime.endsWith(')')) {
+            formattedShiftLabel = `${rawShift} ${rawTime}`;
+          } else {
+            formattedShiftLabel = `${rawShift} (${rawTime})`;
+          }
 
           let shiftLine = `*${dayName}, ${humanDate}*: ${formattedShiftLabel}`;
 
@@ -241,14 +223,14 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
   };
 
   const handleOpenWhatsApp = () => {
-    const cleanPhone = sanitizePhoneForWhatsApp(phoneNumber);
-    const encodedText = encodeURIComponent(messageText);
-
-    if (cleanPhone) {
-      window.open(`https://wa.me/${cleanPhone}?text=${encodedText}`, '_blank');
-    } else {
-      window.open(`https://wa.me/?text=${encodedText}`, '_blank');
+    const cleanNumber = sanitizePhoneForWhatsApp(phoneNumber);
+    if (!cleanNumber) {
+      alert('Mohon masukkan nomor WhatsApp yang valid terlebih dahulu.');
+      return;
     }
+    const encodedText = encodeURIComponent(messageText);
+    const waUrl = `https://wa.me/${cleanNumber}?text=${encodedText}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
   const handleCopyMessage = async () => {
@@ -257,77 +239,79 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2500);
     } catch {
-      // Fallback copy using textarea selection
-      const textArea = document.createElement('textarea');
-      textArea.value = messageText;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 2500);
+      setIsCopied(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-gray-100 flex flex-col max-h-[90vh] overflow-hidden">
-        {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-600 via-teal-700 to-emerald-800 text-white px-6 py-4 flex items-center justify-between shrink-0 shadow-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border border-gray-100">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 shrink-0 bg-gradient-to-r from-emerald-50 via-white to-white">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-inner">
-              <MessageCircle className="w-5 h-5 text-emerald-100" />
+            <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-xs shrink-0">
+              <MessageCircle className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-black tracking-tight text-white flex items-center space-x-2">
-                <span>Kirim Rundown Jadwal via WhatsApp</span>
-                <span className="text-[10px] bg-emerald-500/50 text-white uppercase px-2 py-0.5 rounded-full font-bold">
-                  RUTH Caregiver
+              <div className="flex items-center space-x-2">
+                <h2 className="text-base font-extrabold text-gray-900 leading-tight">
+                  {currentTab === 'list'
+                    ? 'Pilih Pengasuh untuk Kirim Jadwal WA'
+                    : `Kirim Jadwal WA: ${currentPengasuh?.nama || 'Pengasuh'}`}
+                </h2>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  Yayasan RUTH
                 </span>
-              </h2>
-              <p className="text-xs text-emerald-100/90 font-medium mt-0.5">
-                {weekLabel ? `Periode: ${weekLabel}` : 'Jadwal Mingguan Pengasuhan Bayi'}
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                {currentTab === 'list'
+                  ? 'Langkah 1 dari 2: Pilih pengasuh yang ingin dikirimi rundown jadwal shift minggu ini.'
+                  : 'Langkah 2 dari 2: Tinjau dan kirim rundown jadwal via WhatsApp.'}
               </p>
             </div>
           </div>
           <button
-            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+            className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
             title="Tutup"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Tab Indicator Sub-header */}
-        <div className="bg-gray-50 border-b border-gray-200 px-6 py-2.5 flex items-center justify-between text-xs shrink-0">
+        {/* Tab Navigation Indicator */}
+        <div className="px-5 py-2.5 bg-gray-50/90 border-b border-gray-100 flex items-center justify-between text-xs">
           <div className="flex items-center space-x-2">
-            <span
-              className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+            <button
+              type="button"
+              onClick={() => setCurrentTab('list')}
+              className={`px-3 py-1 rounded-lg font-bold flex items-center space-x-1.5 transition-all cursor-pointer ${
                 currentTab === 'list'
                   ? 'bg-emerald-600 text-white shadow-2xs'
-                  : 'bg-gray-200 text-gray-600 hover:bg-gray-300 cursor-pointer'
+                  : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-100'
               }`}
-              onClick={() => setCurrentTab('list')}
             >
-              1. Pilih Pengasuh
-            </span>
-            <span className="text-gray-400">/</span>
-            <span
-              className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+              <Users className="w-3.5 h-3.5" />
+              <span>1. Daftar Pengasuh ({dataPengasuh.length})</span>
+            </button>
+
+            <span className="text-gray-300">/</span>
+
+            <button
+              type="button"
+              disabled={!selectedPengasuhId}
+              onClick={() => setCurrentTab('send')}
+              className={`px-3 py-1 rounded-lg font-bold flex items-center space-x-1.5 transition-all ${
                 currentTab === 'send'
                   ? 'bg-emerald-600 text-white shadow-2xs'
                   : selectedPengasuhId
-                  ? 'bg-gray-200 text-gray-600 hover:bg-gray-300 cursor-pointer'
-                  : 'text-gray-400 cursor-not-allowed'
+                  ? 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-100 cursor-pointer'
+                  : 'bg-gray-100 text-gray-400 cursor-not-allowed'
               }`}
-              onClick={() => {
-                if (selectedPengasuhId) setCurrentTab('send');
-              }}
             >
-              2. Review & Kirim Pesan
-            </span>
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>2. Kirim Pesan WA</span>
+            </button>
           </div>
 
           {currentTab === 'send' && (
@@ -364,7 +348,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                       onClick={() => setSearchQuery('')}
                       className="absolute right-2.5 top-2 text-gray-400 hover:text-gray-600 text-xs"
                     >
-                      &times;
+                      ?
                     </button>
                   )}
                 </div>
@@ -379,7 +363,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                         : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
-                    {filterShiftOnly ? '✨ Hanya yang Ada Shift' : 'Semua Pengasuh'}
+                    {filterShiftOnly ? '? Hanya yang Ada Shift' : 'Semua Pengasuh'}
                   </button>
                 </div>
               </div>
@@ -436,7 +420,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                                 <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
                                 <span>{pengasuh.no_wa || 'Belum ada nomor WA'}</span>
                               </span>
-                              <span>•</span>
+                              <span>�</span>
                               <span>Tipe: {pengasuh.tipe || 'Tetap'}</span>
                             </div>
                           </div>
@@ -486,7 +470,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
                   <div>
                     <h3 className="text-xs font-black text-gray-900">{currentPengasuh.nama}</h3>
                     <p className="text-[11px] text-gray-500">
-                      Tipe: {currentPengasuh.tipe || 'Tetap'} • Status: {currentPengasuh.status || 'Aktif'}
+                      Tipe: {currentPengasuh.tipe || 'Tetap'} � Status: {currentPengasuh.status || 'Aktif'}
                     </p>
                   </div>
                 </div>
@@ -534,12 +518,10 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
               </div>
 
               {/* Notice Info */}
-              <div className="p-3 bg-amber-50 rounded-xl border border-amber-200/80 text-[11px] text-amber-800 flex items-start space-x-2">
-                <span className="text-amber-500 font-bold shrink-0">💡</span>
-                <p>
-                  Anda dapat menyunting teks rundown di atas secara bebas sebelum mengirim. Klik tombol{' '}
-                  <span className="font-bold">Buka WhatsApp</span> untuk otomatis membuka aplikasi WhatsApp dengan draf
-                  pesan ini terisi.
+              <div className="p-3 bg-emerald-50/80 rounded-xl border border-emerald-200/70 flex items-start space-x-2 text-xs text-emerald-800">
+                <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  Format pesan dirancang bersih dan profesional tanpa emoji untuk memastikan keterbacaan sempurna. Klik <strong>Buka WhatsApp</strong> untuk langsung membuka obrolan dengan nomor tujuan dan pesan terisi otomatis.
                 </p>
               </div>
             </div>
@@ -547,16 +529,16 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-gray-50 border-t border-gray-200 px-6 py-3.5 flex items-center justify-between shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50 shrink-0">
           {currentTab === 'list' ? (
             <>
-              <p className="text-[11px] text-gray-500">
-                Pilih salah satu nama pengasuh untuk menghasilkan draf pesan WhatsApp.
-              </p>
+              <div className="text-[11px] text-gray-500">
+                Menampilkan <span className="font-bold text-gray-800">{filteredPengasuh.length}</span> dari {dataPengasuh.length} pengasuh
+              </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-bold text-gray-700 bg-white border border-gray-300 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer shadow-2xs"
+                className="px-4 py-2 text-xs font-bold text-gray-700 bg-white border border-gray-300 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
               >
                 Tutup
               </button>

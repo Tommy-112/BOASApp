@@ -91,7 +91,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pdfSuccessMessage, setPdfSuccessMessage] = useState<string | null>(null);
 
-  // Check if current user is a restricted clinical counselor (e.g. Kak Eriska, role: 'boas_counselor')
+  // Check if current user is a restricted clinical counselor (role: 'boas_counselor')
   const isRestrictedCounselor =
     currentUser?.role === 'boas_counselor' ||
     (currentUser?.role === 'counselor' && currentUser?.account_type !== 'admin') ||
@@ -150,7 +150,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
 
   // Helper to check if a folder is strictly assigned to this counselor
   const isFolderAssignedToCounselor = (f: FolderKlien): boolean => {
-    if (!isRestrictedCounselor) return true; // Admins (Kak Grace, Kak Lael) can see all folders
+    if (!isRestrictedCounselor) return true; // Admins can see all folders
 
     // 1. Direct check on folder.pj_konselor
     if (f.pj_konselor && isMatchingCounselor(f.pj_konselor)) {

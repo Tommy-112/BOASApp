@@ -11,7 +11,7 @@ import { computeCaregiverWeeklyWorkDays } from './src/utils/shiftCoverage.ts';
 
 async function startServer() {
   const app = express();
-  const PORT = process.env.PORT || 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Support JSON & URL-encoded bodies up to 25MB (for database backups and attachments)
   app.use(express.json({ limit: '25mb' }));
@@ -164,7 +164,7 @@ async function startServer() {
     });
   });
 
-  // Create new user account (BOAS or RUTH) - accessible by BOAS admin (Kak Grace, Kak Lael) and RUTH admin (Kak Conny, Kak Lael)
+  // Create new user account (BOAS or RUTH) - accessible by BOAS admin and RUTH admin
   app.post('/api/auth/users', (req, res) => {
     const { username, name, password, role, mode, email, account_type } = req.body || {};
     
@@ -217,7 +217,7 @@ async function startServer() {
       return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
     }
 
-    // Normal admin for BOAS (Kak Grace) and RUTH (Kak Conny) cannot reset password of Head Admin
+    // Normal admin for BOAS and RUTH cannot reset password of Head Admin
     if (targetUser.role === 'admin' && requestingUser.role !== 'admin') {
       return res.status(403).json({
         success: false,
