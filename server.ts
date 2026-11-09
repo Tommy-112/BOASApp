@@ -3,6 +3,8 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import { db, PRESET_USERS } from './server/db.ts';
 import { computeRecordHash, verifyRecordHash, createAuthToken, verifyAuthToken } from './server/crypto.ts';
 import { UserRole, DBDATAGRAM_RELATIONS, UserAccount, PasswordResetRequest } from './src/types.ts';
@@ -13,9 +15,46 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
+  // Production-grade security headers with Helmet (configured safe for AI Studio preview iframe)
+  app.use(
+    helmet({
+      contentSecurityPolicy: false, // Preserves Vite inline scripts and styles
+      crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      frameguard: false, // Preserves AI Studio / Cloud Run iframe embedding
+    })
+  );
+
+  // Additional defensive headers: Prevent MIME-type sniffing and excessive referrer leakage
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
   // Support JSON & URL-encoded bodies up to 25MB (for database backups and attachments)
   app.use(express.json({ limit: '25mb' }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+
+  // Defense-in-depth: Recursively sanitize and prevent prototype pollution in request payloads
+  app.use((req, res, next) => {
+    const sanitize = (obj: any): any => {
+      if (!obj || typeof obj !== 'object') return obj;
+      if (Array.isArray(obj)) return obj.map(sanitize);
+      const clean: any = {};
+      for (const key of Object.keys(obj)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          continue;
+        }
+        clean[key] = sanitize(obj[key]);
+      }
+      return clean;
+    };
+    if (req.body) req.body = sanitize(req.body);
+    if (req.query) req.query = sanitize(req.query);
+    next();
+  });
 
   // Cross-Origin Resource Sharing (CORS) for Cloudflare Pages, Workers & custom domains
   app.use((req, res, next) => {
@@ -27,6 +66,42 @@ async function startServer() {
     }
     next();
   });
+
+  // Rate Limiting: Mitigate brute-force credential attacks and API abuse
+  const authRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 25, // max 25 login attempts per 15 min per IP
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      error: 'Terlalu banyak percobaan masuk dari alamat IP ini. Harap tunggu beberapa saat sebelum mencoba kembali demi keamanan akun.',
+    },
+  });
+
+  const forgotPasswordRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 10, // max 10 requests per 15 min per IP
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      error: 'Terlalu banyak permohonan reset password. Harap tunggu beberapa saat sebelum mencoba kembali.',
+    },
+  });
+
+  const apiGeneralLimiter = rateLimit({
+    windowMs: 1 * 60 * 1000, // 1 minute
+    max: 800, // generous 800 requests/min per IP
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      error: 'Batas frekuensi panggilan API terlampaui. Harap perlambat request Anda.',
+    },
+  });
+
+  app.use('/api/', apiGeneralLimiter);
 
   // Normalize and sanitize any nested items in DatabaseStore on startup
   const sanitizeStore = (list: any[]) => {
@@ -77,7 +152,14 @@ async function startServer() {
       const verified = verifyAuthToken(token);
       if (verified && verified.id) {
         const realUser = db.getUsers().find((u) => u.id === verified.id);
-        if (realUser) return realUser;
+        if (realUser) {
+          // Token Revocation Enforcement: Invalidate tokens issued prior to password or role changes
+          const userTokenVer = realUser.token_version || 1;
+          const tokenVer = verified.token_version || 1;
+          if (tokenVer >= userTokenVer) {
+            return realUser;
+          }
+        }
       }
     }
 
@@ -119,7 +201,7 @@ async function startServer() {
   };
 
   // Auth Endpoints
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', authRateLimiter, (req, res) => {
     const { username, password } = req.body || {};
     const trimmedUser = String(username || '').trim();
     const trimmedPass = String(password || '');
@@ -164,12 +246,38 @@ async function startServer() {
     });
   });
 
-  // Create new user account (BOAS or RUTH) - accessible by BOAS admin and RUTH admin
+  // Create new user account (BOAS or RUTH) - accessible by authorized admins
   app.post('/api/auth/users', (req, res) => {
+    const actor = resolveActor(req);
+    const isAuthorized =
+      actor.role === 'admin' ||
+      actor.role === 'counselor_boas' ||
+      actor.role === 'counselor_ruth' ||
+      Boolean(actor.permissions?.can_create_account);
+
+    if (!isAuthorized) {
+      return res.status(403).json({
+        success: false,
+        error: 'Akses Ditolak: Hanya Administrator yang berhak membuat akun pengguna baru.',
+      });
+    }
+
     const { username, name, password, role, mode, email, account_type } = req.body || {};
     
     if (!username || !password || !name) {
       return res.status(400).json({ success: false, error: 'Username, Nama, dan Password wajib diisi.' });
+    }
+
+    const trimmedPass = String(password).trim();
+    if (trimmedPass.length < 6) {
+      return res.status(400).json({ success: false, error: 'Password minimal 6 karakter demi standar keamanan akun.' });
+    }
+
+    if (role === 'admin' && actor.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        error: 'Akses Ditolak: Hanya Head Admin yang berhak membuat akun dengan peran Head Admin.',
+      });
     }
 
     const trimmedUser = String(username).trim();
@@ -180,7 +288,7 @@ async function startServer() {
     const newUser: UserAccount = {
       id: `usr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       username: trimmedUser,
-      password: String(password),
+      password: trimmedPass,
       name: String(name).trim(),
       role: role || 'counselor',
       account_type: account_type || (role === 'admin' ? 'admin' : 'counselor'),
@@ -192,8 +300,8 @@ async function startServer() {
 
     db.createUser(newUser);
     db.recordAuditLog(
-      resolveActor(req).name || 'Admin',
-      resolveActor(req).role || 'admin',
+      actor.name || 'Admin',
+      actor.role || 'admin',
       'CREATE',
       'Audit Trail',
       `Membuat akun pengguna baru: ${newUser.username} (${newUser.name}, Peran: ${newUser.role}, Mode: ${newUser.mode})`
@@ -209,7 +317,7 @@ async function startServer() {
   // Update user password
   app.put('/api/auth/users/:id/password', (req, res) => {
     const { id } = req.params;
-    const { newPassword, actor } = req.body || {};
+    const { newPassword } = req.body || {};
     const requestingUser = resolveActor(req);
 
     const targetUser = db.getUsers().find((u) => u.id === id);
@@ -217,18 +325,32 @@ async function startServer() {
       return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
     }
 
+    const isSelf = requestingUser.id === id;
+    const isAuthorizedAdmin =
+      requestingUser.role === 'admin' ||
+      requestingUser.role === 'counselor_boas' ||
+      requestingUser.role === 'counselor_ruth' ||
+      Boolean(requestingUser.permissions?.can_reset_password);
+
+    if (!isSelf && !isAuthorizedAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Akses Ditolak: Anda tidak memiliki wewenang untuk mengubah password akun ini.',
+      });
+    }
+
     // Normal admin for BOAS and RUTH cannot reset password of Head Admin
-    if (targetUser.role === 'admin' && requestingUser.role !== 'admin') {
+    if (targetUser.role === 'admin' && requestingUser.role !== 'admin' && !isSelf) {
       return res.status(403).json({
         success: false,
         error: 'Akses Ditolak: Hanya Head Admin yang berhak mereset password akun Head Admin.',
       });
     }
 
-    if (!newPassword || newPassword.length < 4) {
-      return res.status(400).json({ success: false, error: 'Password baru minimal 4 karakter.' });
+    if (!newPassword || String(newPassword).trim().length < 6) {
+      return res.status(400).json({ success: false, error: 'Password baru minimal 6 karakter demi keamanan akun.' });
     }
-    const success = db.updateUserPassword(id, newPassword);
+    const success = db.updateUserPassword(id, String(newPassword).trim());
     if (!success) {
       return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
     }
@@ -245,7 +367,7 @@ async function startServer() {
   // Update user role and granular permissions (Head Admin only)
   app.put('/api/auth/users/:id', (req, res) => {
     const { id } = req.params;
-    const { role, permissions, mode, name, email, account_type, actor } = req.body || {};
+    const { role, permissions, mode, name, email, account_type } = req.body || {};
     const requestingUser = resolveActor(req);
 
     if (requestingUser.role !== 'admin') {
@@ -297,6 +419,19 @@ async function startServer() {
     const { id } = req.params;
     const actor = resolveActor(req);
 
+    const isAuthorizedAdmin =
+      actor.role === 'admin' ||
+      actor.role === 'counselor_boas' ||
+      actor.role === 'counselor_ruth' ||
+      Boolean(actor.permissions?.can_delete_account);
+
+    if (!isAuthorizedAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Akses Ditolak: Hanya Administrator yang berwenang untuk menghapus akun pengguna.',
+      });
+    }
+
     const targetUser = db.getUsers().find((u) => u.id === id);
     if (!targetUser) {
       return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
@@ -347,7 +482,7 @@ async function startServer() {
   });
 
   // Forgot password request from login screen
-  app.post('/api/auth/forgot-password', (req, res) => {
+  app.post('/api/auth/forgot-password', forgotPasswordRateLimiter, (req, res) => {
     const { username, email, catatan } = req.body || {};
     const inputVal = String(username || email || '').trim();
 
@@ -378,12 +513,12 @@ async function startServer() {
       'boas_counselor',
       'UPDATE',
       'Audit Trail',
-      `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${resetReq.mode}). Notifikasi dikirimkan ke Admin BOAS (Kak Grace, Kak Lael) & Admin RUTH (Kak Conny, Kak Lael).`
+      `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${resetReq.mode}). Notifikasi dikirimkan ke Admin BOAS & Admin RUTH.`
     );
 
     res.json({
       success: true,
-      message: `Permintaan reset password untuk "${resetReq.username}" telah terkirim. Admin BOAS (Kak Grace, Kak Lael) dan Admin RUTH (Kak Conny, Kak Lael) telah menerima notifikasi reset password.`,
+      message: `Permintaan reset password untuk "${resetReq.username}" telah terkirim. Admin BOAS dan Admin RUTH telah menerima notifikasi reset password.`,
       request: resetReq,
     });
   });
@@ -519,7 +654,14 @@ async function startServer() {
 
   app.use('/api/security', (req, res, next) => {
     const actor = resolveActor(req);
-    if (actor.role !== 'admin') {
+    const hasSecurityAccess =
+      actor.role === 'admin' ||
+      actor.role === 'counselor_boas' ||
+      actor.role === 'counselor_ruth' ||
+      Boolean(actor.permissions?.can_view_audit_trail) ||
+      Boolean(actor.permissions?.can_manage_backup);
+
+    if (!hasSecurityAccess) {
       return res.status(403).json({ 
         success: false, 
         error: 'Akses Ditolak: Hanya Administrator yang berhak mengakses Audit Trail dan Manajemen Keamanan.' 
@@ -1216,6 +1358,10 @@ async function startServer() {
   });
 
   app.post('/api/boas/folders-klien', (req, res) => {
+    const actor = resolveActor(req);
+    if (actor.role === 'security_auditor') {
+      return res.status(403).json({ success: false, error: 'Akses Ditolak: Diperlukan hak akses klinis BOAS.' });
+    }
     const raw = req.body.item || req.body;
     const { item: _i, actor: _a, ...newFolder } = raw;
     const id = generateSecureId("fld");
@@ -1227,14 +1373,34 @@ async function startServer() {
       updated_at: now,
     };
     db.foldersKlien.unshift(item);
+    db.recordAuditLog(
+      actor.name,
+      actor.role,
+      'CREATE',
+      'Laporan Sesi Konseling',
+      `Membuat folder berkas klien baru: ${item.nama_folder || item.nama_klien}`,
+      id
+    );
     res.status(201).json({ success: true, data: item, ...item });
   });
 
   app.delete('/api/boas/folders-klien/:id', (req, res) => {
     const { id } = req.params;
+    const actor = resolveActor(req);
+    if (!isBoasAdmin(actor)) {
+      return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus berkas folder klien.' });
+    }
     const idx = db.foldersKlien.findIndex((f) => f.id === id);
     if (idx === -1) return res.status(404).json({ error: 'Folder tidak ditemukan' });
-    db.foldersKlien.splice(idx, 1);
+    const removed = db.foldersKlien.splice(idx, 1)[0];
+    db.recordAuditLog(
+      actor.name,
+      actor.role,
+      'DELETE',
+      'Laporan Sesi Konseling',
+      `Menghapus folder berkas klien: ${removed.nama_folder || removed.nama_klien} (${id})`,
+      id
+    );
     res.json({ success: true, deletedId: id });
   });
 
@@ -2045,7 +2211,7 @@ async function startServer() {
 
     res.json({
       success: true,
-      message: 'Data dummy pengujian berhasil dimuat (Siti Rahmawati dijadwalkan 6 hari kerja minggu ini)!',
+      message: 'Data dummy pengujian berhasil dimuat (Pengasuh dijadwalkan 6 hari kerja minggu ini)!',
       dataBayiCount: db.dataBayi.length,
       dataPengasuhCount: db.dataPengasuh.length,
       jadwalPengasuhCount: db.jadwalPengasuh.length,
