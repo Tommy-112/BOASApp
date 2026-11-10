@@ -685,6 +685,47 @@ async function startServer() {
     return role === 'admin' || role === 'counselor_ruth' || (accType === 'admin' && mode === 'RUTH');
   };
 
+  const handleResourceDelete = <T extends { id: string }>(
+    res: express.Response,
+    actor: any,
+    id: string,
+    reqBody: any,
+    isAdmin: boolean,
+    adminErrMsg: string,
+    collection: T[],
+    entityName: any,
+    itemLabel: (item: T) => string,
+    archiveFn: (id: string, reason?: string) => any,
+    onAfterRemove?: (item: T) => void
+  ) => {
+    const reason = reqBody?.reason;
+    const isPermanent = Boolean(reqBody?.permanent || reqBody?.isPermanent || reqBody?.withoutTrace);
+
+    if (isPermanent) {
+      if (!isAdmin) {
+        return res.status(403).json({ success: false, error: adminErrMsg });
+      }
+      const idx = collection.findIndex((item) => item.id === id);
+      if (idx === -1) return res.status(404).json({ error: `${entityName} tidak ditemukan` });
+      const removed = collection.splice(idx, 1)[0];
+      if (onAfterRemove) onAfterRemove(removed);
+      db.recordAuditLog(
+        actor.name,
+        actor.role,
+        'DELETE',
+        entityName,
+        `Menghapus permanen ${entityName}: ${itemLabel(removed)} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
+        id
+      );
+      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
+    }
+
+    const archived = archiveFn(id, reason);
+    if (!archived) return res.status(404).json({ error: `${entityName} tidak ditemukan` });
+    if (onAfterRemove) onAfterRemove(archived.data as T);
+    return res.json({ success: true, deletedId: id, archived });
+  };
+
   // ===================== BOAS ENDPOINTS =====================
 
   // Helper: Automatically compute status_sesi on the backend based on exact schedule date and session logbook completion
@@ -909,34 +950,17 @@ async function startServer() {
   });
 
   app.delete(['/api/boas/penjadwalan-klien/:id', '/api/boas/klien/:id'], (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    if (isPermanent) {
-      if (!isBoasAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.' });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isBoasAdmin(actor),
+      'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.',
+      db.penjadwalanKlien, 'Penjadwalan Klien', (k) => k.nama,
+      (id, reason) => db.archiveBoasItem('Penjadwalan Klien', id, actor.name, actor.role, reason),
+      (item) => {
+        const fIdx = db.foldersKlien.findIndex((f) => f.klien_id === item.id);
+        if (fIdx !== -1) db.foldersKlien.splice(fIdx, 1);
       }
-      const idx = db.penjadwalanKlien.findIndex((k) => k.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Penjadwalan klien tidak ditemukan' });
-      const removed = db.penjadwalanKlien.splice(idx, 1)[0];
-      const fIdx = db.foldersKlien.findIndex((f) => f.klien_id === id);
-      if (fIdx !== -1) db.foldersKlien.splice(fIdx, 1);
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Penjadwalan Klien',
-        `Menghapus permanen data penjadwalan klien: ${removed.nama} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveBoasItem('Penjadwalan Klien', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Penjadwalan klien tidak ditemukan' });
-    res.json({ success: true, deletedId: id, archived });
+    );
   });
 
   /**
@@ -1205,32 +1229,13 @@ async function startServer() {
   });
 
   app.delete('/api/boas/calon-konselor/:id', (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    if (isPermanent) {
-      if (!isBoasAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.' });
-      }
-      const idx = db.calonKonselor.findIndex((c) => c.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Calon konselor tidak ditemukan' });
-      const removed = db.calonKonselor.splice(idx, 1)[0];
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Calon Konselor',
-        `Menghapus permanen calon konselor: ${removed.nama} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveBoasItem('Calon Konselor', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Calon konselor tidak ditemukan' });
-    res.json({ success: true, deletedId: id, archived });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isBoasAdmin(actor),
+      'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.',
+      db.calonKonselor, 'Calon Konselor', (c) => c.nama,
+      (id, reason) => db.archiveBoasItem('Calon Konselor', id, actor.name, actor.role, reason)
+    );
   });
 
   // 2b. DAFTAR KONSELOR (Verified Counselors)
@@ -1324,32 +1329,13 @@ async function startServer() {
   });
 
   app.delete('/api/boas/daftar-konselor/:id', (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    if (isPermanent) {
-      if (!isBoasAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.' });
-      }
-      const idx = db.daftarKonselor.findIndex((k) => k.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Konselor tidak ditemukan' });
-      const removed = db.daftarKonselor.splice(idx, 1)[0];
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Daftar Konselor' as any,
-        `Menghapus permanen profil konselor: ${removed.nama} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveBoasItem('Daftar Konselor', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Konselor tidak ditemukan' });
-    res.json({ success: true, deletedId: id, archived });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isBoasAdmin(actor),
+      'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.',
+      db.daftarKonselor, 'Daftar Konselor' as any, (k) => k.nama,
+      (id, reason) => db.archiveBoasItem('Daftar Konselor', id, actor.name, actor.role, reason)
+    );
   });
 
   // 2c. FOLDERS KLIEN (For Foldering System in Laporan Sesi Konseling)
@@ -1483,34 +1469,14 @@ async function startServer() {
   });
 
   app.delete(['/api/boas/laporan-sesi-konseling/:id', '/api/boas/riwayat-konselor/:id'], (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    if (isPermanent) {
-      if (!isBoasAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.' });
-      }
-      const idx = db.laporanSesiKonseling.findIndex((r) => r.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Laporan sesi tidak ditemukan' });
-      const removed = db.laporanSesiKonseling.splice(idx, 1)[0];
-      syncAllPenjadwalanStatusSesi();
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Laporan Sesi Konseling',
-        `Menghapus permanen rekam sesi konseling: Inisial ${removed.inisial_klien} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveBoasItem('Laporan Sesi Konseling', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Laporan sesi tidak ditemukan' });
-    syncAllPenjadwalanStatusSesi();
-    res.json({ success: true, deletedId: id, archived });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isBoasAdmin(actor),
+      'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.',
+      db.laporanSesiKonseling, 'Laporan Sesi Konseling', (r) => `Inisial ${r.inisial_klien}`,
+      (id, reason) => db.archiveBoasItem('Laporan Sesi Konseling', id, actor.name, actor.role, reason),
+      () => syncAllPenjadwalanStatusSesi()
+    );
   });
 
   // 4. Formulir Klien (Intake Form & GForm)
@@ -1591,32 +1557,13 @@ async function startServer() {
   });
 
   app.delete(['/api/boas/formulir-klien/:id', '/api/boas/daftar-klien/:id'], (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    if (isPermanent) {
-      if (!isBoasAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.' });
-      }
-      const idx = db.formulirKlien.findIndex((d) => d.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Data formulir klien tidak ditemukan' });
-      const removed = db.formulirKlien.splice(idx, 1)[0];
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Formulir Klien',
-        `Menghapus permanen berkas formulir intake klien: ${removed.nama_lengkap} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveBoasItem('Formulir Klien', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Data formulir klien tidak ditemukan' });
-    res.json({ success: true, deletedId: id, archived });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isBoasAdmin(actor),
+      'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus data secara permanen.',
+      db.formulirKlien, 'Formulir Klien', (f) => f.nama_lengkap,
+      (id, reason) => db.archiveBoasItem('Formulir Klien', id, actor.name, actor.role, reason)
+    );
   });
 
   const handleGFormSync = (req: express.Request, res: express.Response) => {
@@ -1720,32 +1667,13 @@ async function startServer() {
   });
 
   app.delete('/api/ruth/pengasuh/:id', (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    if (isPermanent) {
-      if (!isRuthAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin RUTH yang berhak menghapus data secara permanen.' });
-      }
-      const idx = db.dataPengasuh.findIndex((p) => p.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Pengasuh tidak ditemukan' });
-      const removed = db.dataPengasuh.splice(idx, 1)[0];
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Pengasuh',
-        `Menghapus permanen data pengasuh: ${removed.nama} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveRuthItem('Data Pengasuh', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Pengasuh tidak ditemukan' });
-    res.json({ success: true, deletedId: id, archived });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isRuthAdmin(actor),
+      'Akses Ditolak: Hanya Admin RUTH yang berhak menghapus data secara permanen.',
+      db.dataPengasuh, 'Pengasuh', (p) => p.nama,
+      (id, reason) => db.archiveRuthItem('Data Pengasuh', id, actor.name, actor.role, reason)
+    );
   });
 
   // 2. Data Bayi
@@ -1825,33 +1753,13 @@ async function startServer() {
   });
 
   app.delete('/api/ruth/bayi/:id', (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    // Special admin exception: delete without a trace directly without leaving an archive entry
-    if (isPermanent) {
-      if (!isRuthAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin RUTH yang berhak menghapus data secara permanen.' });
-      }
-      const idx = db.dataBayi.findIndex((b) => b.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Data bayi tidak ditemukan' });
-      const removed = db.dataBayi.splice(idx, 1)[0];
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Data Bayi',
-        `Menghapus permanen data bayi: ${removed.nama} (${id})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, purged: true, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveRuthItem('Data Bayi', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Data bayi tidak ditemukan' });
-    res.json({ success: true, deletedId: id, archived });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isRuthAdmin(actor),
+      'Akses Ditolak: Hanya Admin RUTH yang berhak menghapus data secara permanen.',
+      db.dataBayi, 'Data Bayi', (b) => b.nama,
+      (id, reason) => db.archiveRuthItem('Data Bayi', id, actor.name, actor.role, reason)
+    );
   });
 
   // 3. Jadwal Pengasuh
@@ -1962,32 +1870,13 @@ async function startServer() {
   });
 
   app.delete('/api/ruth/jadwal/:id', (req, res) => {
-    const { id } = req.params;
     const actor = resolveActor(req);
-    const reason = req.body?.reason;
-    const isPermanent = Boolean(req.body?.permanent || req.body?.isPermanent || req.body?.withoutTrace);
-
-    if (isPermanent) {
-      if (!isRuthAdmin(actor)) {
-        return res.status(403).json({ success: false, error: 'Akses Ditolak: Hanya Admin RUTH yang berhak menghapus data secara permanen.' });
-      }
-      const idx = db.jadwalPengasuh.findIndex((j) => j.id === id);
-      if (idx === -1) return res.status(404).json({ error: 'Jadwal tidak ditemukan' });
-      const removed = db.jadwalPengasuh.splice(idx, 1)[0];
-      db.recordAuditLog(
-        actor.name,
-        actor.role,
-        'DELETE',
-        'Jadwal Pengasuh',
-        `Menghapus permanen jadwal shift: ${removed.nama_pengasuh || removed.pengasuh} (${removed.tanggal})${reason ? ` - Alasan: ${reason}` : ''}`,
-        id
-      );
-      return res.json({ success: true, deletedId: id, permanent: true, item: removed });
-    }
-
-    const archived = db.archiveRuthItem('Jadwal Pengasuh', id, actor.name, actor.role, reason);
-    if (!archived) return res.status(404).json({ error: 'Jadwal tidak ditemukan' });
-    res.json({ success: true, deletedId: id, archived });
+    handleResourceDelete(
+      res, actor, req.params.id, req.body, isRuthAdmin(actor),
+      'Akses Ditolak: Hanya Admin RUTH yang berhak menghapus data secara permanen.',
+      db.jadwalPengasuh, 'Jadwal Pengasuh', (j) => `${j.nama_pengasuh || j.pengasuh} (${j.tanggal})`,
+      (id, reason) => db.archiveRuthItem('Jadwal Pengasuh', id, actor.name, actor.role, reason)
+    );
   });
 
   // ===================== ARSIP ENDPOINTS (BOAS & RUTH) =====================
