@@ -2085,7 +2085,8 @@ async function startServer() {
 
   const handleCreateBackup = (req: express.Request, res: express.Response) => {
     const actor = resolveActor(req);
-    const meta = db.createBackup(actor.name);
+    const { passphrase } = req.body || {};
+    const { meta, packageData } = db.createBackup(actor.name, passphrase);
     db.recordAuditLog(
       actor.name,
       actor.role,
@@ -2093,28 +2094,57 @@ async function startServer() {
       'Database Backup',
       `Encrypted Database Backup dibuat: ${meta.filename} (${meta.id})`
     );
-    res.status(201).json({ success: true, ...meta, meta });
+    res.status(201).json({
+      success: true,
+      meta,
+      packageData,
+      backup: {
+        meta,
+        packageData,
+        data_records_count: meta.records_count,
+        filename: meta.filename,
+      },
+      ...meta,
+    });
   };
   app.post('/api/security/backup', handleCreateBackup);
   app.post('/api/security/backups', handleCreateBackup);
 
-  const handleRestoreBackup = (req: express.Request, res: express.Response) => {
+  // Direct download endpoint for backup JSON file
+  app.get(['/api/security/backup/download', '/api/security/backups/:id/download'], (req, res) => {
+    const actor = resolveActor(req);
     const id = req.params.id || (db.backups.length > 0 ? db.backups[0].meta.id : '');
-    const { passphrase } = req.body || {};
+    const found = db.backups.find((b) => b.meta.id === id) || db.backups[0];
+    if (!found) {
+      return res.status(404).json({ success: false, error: 'File cadangan backup tidak ditemukan.' });
+    }
+    const downloadPayload = {
+      meta: found.meta,
+      packageData: found.packageData,
+    };
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="${found.meta.filename}"`);
+    res.send(JSON.stringify(downloadPayload, null, 2));
+  });
+
+  const handleRestoreBackup = (req: express.Request, res: express.Response) => {
+    const { passphrase, encryptedData, id: bodyId } = req.body || {};
+    const id = req.params.id || bodyId || (encryptedData ? encryptedData : (db.backups.length > 0 ? db.backups[0].meta.id : ''));
     const actor = resolveActor(req);
     try {
       if (!id) {
-        return res.status(400).json({ success: false, error: 'Tidak ada backup yang tersedia untuk dipulihkan.' });
+        return res.status(400).json({ success: false, error: 'Tidak ada data cadangan yang tersedia untuk dipulihkan.' });
       }
       const result = db.restoreBackup(id, passphrase);
+      const backupIdentifier = typeof id === 'string' ? id : 'snapshot-upload';
       db.recordAuditLog(
         actor.name,
         actor.role,
         'BACKUP_RESTORE',
         'Database Backup',
-        `Database berhasil di-restore dari backup ${id} (${result.recordsCount} records dipulihkan)`
+        `Database berhasil di-restore dari backup ${backupIdentifier} (${result.recordsCount} records dipulihkan)`
       );
-      res.json({ success: true, result });
+      res.json({ success: true, message: `Database berhasil dipulihkan (${result.recordsCount} rekaman data).`, result });
     } catch (err: any) {
       res.status(400).json({ success: false, error: err.message || 'Gagal memulihkan database' });
     }

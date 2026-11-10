@@ -456,7 +456,7 @@ class DatabaseStore {
     return log;
   }
 
-  public createBackup(createdBy: string) {
+  public createBackup(createdBy: string, passphrase?: string) {
     const fullSnapshot = {
       exportedAt: new Date().toISOString(),
       version: '2.5.0-secure',
@@ -474,7 +474,7 @@ class DatabaseStore {
       users: this.getSafeUsers(),
     };
 
-    const packageData = encryptDatabaseSnapshot(fullSnapshot);
+    const packageData = encryptDatabaseSnapshot(fullSnapshot, passphrase);
     const totalRecords =
       this.penjadwalanKlien.length +
       this.calonKonselor.length +
@@ -490,7 +490,7 @@ class DatabaseStore {
 
     const meta: EncryptedBackupMeta = {
       id: generateSecureId('bkp'),
-      filename: `backup_boas_ruth_${new Date().toISOString().replace(/[:.]/g, '-')}.enc`,
+      filename: `backup_boas_ruth_${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
       timestamp: new Date().toISOString(),
       created_by: createdBy,
       encryption_algorithm: packageData.algorithm,
@@ -501,16 +501,34 @@ class DatabaseStore {
 
     this.backups.unshift({ meta, packageData });
     this.persistToDisk();
-    return meta;
+    return { meta, packageData };
   }
 
-  public restoreBackup(backupId: string, passphrase?: string) {
-    const found = this.backups.find((b) => b.meta.id === backupId);
-    if (!found) {
-      throw new Error(`Backup dengan ID ${backupId} tidak ditemukan.`);
+  public restoreBackup(backupIdOrPackage: string | any, passphrase?: string) {
+    let packageData: any;
+    let recordsCount = 0;
+
+    if (typeof backupIdOrPackage === 'string') {
+      const found = this.backups.find((b) => b.meta.id === backupIdOrPackage);
+      if (!found) {
+        throw new Error(`Backup dengan ID ${backupIdOrPackage} tidak ditemukan.`);
+      }
+      packageData = found.packageData;
+      recordsCount = found.meta.records_count;
+    } else if (typeof backupIdOrPackage === 'object' && backupIdOrPackage !== null) {
+      if (backupIdOrPackage.packageData) {
+        packageData = backupIdOrPackage.packageData;
+        recordsCount = backupIdOrPackage.meta?.records_count || 0;
+      } else if (backupIdOrPackage.encryptedData) {
+        packageData = backupIdOrPackage;
+      } else {
+        throw new Error('Format data backup terenkripsi tidak valid.');
+      }
+    } else {
+      throw new Error('Parameter backup tidak valid.');
     }
 
-    const decrypted = decryptDatabaseSnapshot(found.packageData, passphrase);
+    const decrypted = decryptDatabaseSnapshot(packageData, passphrase);
     if (decrypted.penjadwalanKlien) this.penjadwalanKlien = decrypted.penjadwalanKlien;
     if (decrypted.calonKonselor) this.calonKonselor = decrypted.calonKonselor;
     if (decrypted.daftarKonselor) this.daftarKonselor = decrypted.daftarKonselor;
@@ -535,7 +553,16 @@ class DatabaseStore {
 
     return {
       restoredAt: new Date().toISOString(),
-      recordsCount: found.meta.records_count,
+      recordsCount: recordsCount || (
+        (this.penjadwalanKlien?.length || 0) +
+        (this.calonKonselor?.length || 0) +
+        (this.daftarKonselor?.length || 0) +
+        (this.laporanSesiKonseling?.length || 0) +
+        (this.formulirKlien?.length || 0) +
+        (this.dataPengasuh?.length || 0) +
+        (this.dataBayi?.length || 0) +
+        (this.jadwalPengasuh?.length || 0)
+      ),
     };
   }
 

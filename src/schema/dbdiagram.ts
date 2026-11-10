@@ -252,185 +252,408 @@ export const DBDATAGRAM_TABLES: DbTableDefinition[] = [
  * SQL DDL Schema generator matching PostgreSQL syntax
  */
 export function generateSqlDdlSchema(): string {
-  return `-- ==========================================
--- PostgreSQL DDL Script generated from dbdiagram layout
--- BOAS (Counseling) & RUTH Information System
--- ==========================================
+  return `-- =============================================================================
+-- POSTGRESQL PRODUCTION DDL & OPTIMIZATION SCRIPT
+-- SISTEM INFORMASI TERPADU BOAS (Kesehatan Mental) & RUTH (Pengasuhan Bayi)
+-- Compatible with: PostgreSQL 14+, Layerbase, Supabase, Neon, Cloud SQL, Railway
+-- =============================================================================
+
+-- 1. EXTENSIONS
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- =============================================================================
+-- 2. CORE AUTHENTICATION & ACCESS CONTROL
+-- =============================================================================
 
 CREATE TABLE IF NOT EXISTS account (
-  id SERIAL PRIMARY KEY,
+  id VARCHAR(100) PRIMARY KEY,
+  username VARCHAR(100) UNIQUE NOT NULL,
   name VARCHAR(255) NOT NULL,
-  email VARCHAR(255) UNIQUE NOT NULL,
+  email VARCHAR(255) DEFAULT '',
   password VARCHAR(255) NOT NULL,
-  account_type VARCHAR(50) NOT NULL,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  role VARCHAR(50) NOT NULL DEFAULT 'counselor',
+  account_type VARCHAR(50) NOT NULL DEFAULT 'counselor',
+  mode VARCHAR(20) NOT NULL DEFAULT 'BOAS',
+  avatar TEXT DEFAULT '',
+  permissions JSONB DEFAULT '{}'::jsonb,
+  token_version INTEGER DEFAULT 1,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_account_username ON account (username);
+CREATE INDEX IF NOT EXISTS idx_account_role ON account (role);
+CREATE INDEX IF NOT EXISTS idx_account_mode ON account (mode);
+
+-- =============================================================================
+-- 3. BOAS CLIENT MANAGEMENT (GFORM INTAKE & SCHEDULING)
+-- =============================================================================
 
 CREATE TABLE IF NOT EXISTS client_external (
-  id SERIAL PRIMARY KEY,
+  id VARCHAR(100) PRIMARY KEY,
   input_timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   informed_consent BOOLEAN DEFAULT TRUE,
   nama_lengkap VARCHAR(255) NOT NULL,
-  nama_panggilan VARCHAR(100),
-  no_wa VARCHAR(50),
-  email VARCHAR(255),
-  kelamin VARCHAR(10),
-  tempat_tanggal_lahir VARCHAR(255),
-  usia INTEGER,
-  status_perkawinan VARCHAR(50),
-  status_mengandung VARCHAR(50),
-  alamat TEXT,
-  anak_keberapa VARCHAR(50),
-  status_orang_tua VARCHAR(50),
-  tinggal_dengan_siapa VARCHAR(100),
-  agama VARCHAR(50),
-  suku_bangsa VARCHAR(100),
-  pendidikan_terakhir VARCHAR(50),
-  pekerjaan VARCHAR(150),
-  nama_instansi VARCHAR(255),
-  semester_kelas VARCHAR(50),
-  permintaan_atas_siapa VARCHAR(100),
-  masalah_utama TEXT,
-  terakhir_ke_psikolog_psikiater VARCHAR(150),
-  history_psikolog_psikiater_lama TEXT,
-  tanda_masalah TEXT,
-  file_bukti_pembayaran VARCHAR(255),
-  edited_by INTEGER REFERENCES account(id),
+  nama_panggilan VARCHAR(100) DEFAULT '',
+  no_wa VARCHAR(50) DEFAULT '',
+  email VARCHAR(255) DEFAULT '',
+  kelamin VARCHAR(10) DEFAULT '',
+  tempat_tanggal_lahir VARCHAR(255) DEFAULT '',
+  usia INTEGER DEFAULT 0,
+  status_perkawinan VARCHAR(50) DEFAULT '',
+  status_mengandung VARCHAR(50) DEFAULT '',
+  alamat TEXT DEFAULT '',
+  anak_keberapa VARCHAR(50) DEFAULT '',
+  status_orang_tua VARCHAR(50) DEFAULT '',
+  tinggal_dengan_siapa VARCHAR(100) DEFAULT '',
+  agama VARCHAR(50) DEFAULT '',
+  suku_bangsa VARCHAR(100) DEFAULT '',
+  pendidikan_terakhir VARCHAR(50) DEFAULT '',
+  pekerjaan VARCHAR(150) DEFAULT '',
+  nama_instansi VARCHAR(255) DEFAULT '',
+  semester_kelas VARCHAR(50) DEFAULT '',
+  permintaan_atas_siapa VARCHAR(100) DEFAULT '',
+  masalah_utama TEXT DEFAULT '',
+  terakhir_ke_psikolog_psikiater VARCHAR(150) DEFAULT '',
+  history_psikolog_psikiater_lama TEXT DEFAULT '',
+  riwayat_obat TEXT DEFAULT '',
+  tanda_masalah TEXT DEFAULT '',
+  file_bukti_pembayaran VARCHAR(255) DEFAULT '',
+  source VARCHAR(50) DEFAULT 'Manual_Input',
+  client_category VARCHAR(50) DEFAULT 'client_external',
+  data_hash VARCHAR(128) DEFAULT '',
+  
+  -- Scheduling & Triage linkage
+  status_triase VARCHAR(50) DEFAULT 'Belum Ditentukan',
+  status_sesi VARCHAR(50) DEFAULT 'Menunggu Sesi',
+  pj_konselor VARCHAR(255) DEFAULT '',
+  konselor_id VARCHAR(100) DEFAULT '',
+  tanggal_jadwal DATE,
+  jam_mulai TIME,
+  jam_selesai TIME,
+  jam_sesi VARCHAR(50) DEFAULT '',
+  tempat_konseling VARCHAR(255) DEFAULT '',
+  online_offline VARCHAR(50) DEFAULT 'Offline',
+  folder_id VARCHAR(100) DEFAULT '',
+  catatan_jadwal TEXT DEFAULT '',
+  jumlah_sesi INTEGER DEFAULT 0,
+  
+  -- Auditing
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_external_triase ON client_external (status_triase);
+CREATE INDEX IF NOT EXISTS idx_client_external_sesi ON client_external (status_sesi);
+CREATE INDEX IF NOT EXISTS idx_client_external_pj_konselor ON client_external (pj_konselor);
+CREATE INDEX IF NOT EXISTS idx_client_external_tanggal_jadwal ON client_external (tanggal_jadwal);
+CREATE INDEX IF NOT EXISTS idx_client_external_nama ON client_external (nama_lengkap);
+
+CREATE TABLE IF NOT EXISTS folders_klien (
+  id VARCHAR(100) PRIMARY KEY,
+  klien_id VARCHAR(100) NOT NULL,
+  nama_klien VARCHAR(255) NOT NULL,
+  nama_folder VARCHAR(255) NOT NULL,
+  catatan TEXT DEFAULT '',
+  status_triase VARCHAR(50) DEFAULT '',
+  pj_konselor VARCHAR(255) DEFAULT '',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_folders_klien_klien_id ON folders_klien (klien_id);
 
 CREATE TABLE IF NOT EXISTS client_ruth (
-  id SERIAL PRIMARY KEY,
+  id VARCHAR(100) PRIMARY KEY,
   input_timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   informed_consent BOOLEAN DEFAULT TRUE,
   nama_lengkap VARCHAR(255) NOT NULL,
-  nama_panggilan VARCHAR(100),
-  no_wa VARCHAR(50),
-  email VARCHAR(255),
-  kelamin VARCHAR(10),
-  tempat_tanggal_lahir VARCHAR(255),
-  usia INTEGER,
-  status_perkawinan VARCHAR(50),
-  status_mengandung VARCHAR(50),
-  alamat TEXT,
-  anak_keberapa VARCHAR(50),
-  status_orang_tua VARCHAR(50),
-  tinggal_dengan_siapa VARCHAR(100),
-  agama VARCHAR(50),
-  suku_bangsa VARCHAR(100),
-  pendidikan_terakhir VARCHAR(50),
-  pekerjaan VARCHAR(150),
-  nama_instansi VARCHAR(255),
-  semester_kelas VARCHAR(50),
-  permintaan_atas_siapa VARCHAR(100),
-  masalah_utama TEXT,
-  terakhir_ke_psikolog_psikiater VARCHAR(150),
-  history_psikolog_psikiater_lama TEXT,
-  tanda_masalah TEXT,
-  file_bukti_pembayaran VARCHAR(255),
-  edited_by INTEGER REFERENCES account(id),
-  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  nama_panggilan VARCHAR(100) DEFAULT '',
+  no_wa VARCHAR(50) DEFAULT '',
+  email VARCHAR(255) DEFAULT '',
+  kelamin VARCHAR(10) DEFAULT '',
+  tempat_tanggal_lahir VARCHAR(255) DEFAULT '',
+  usia INTEGER DEFAULT 0,
+  status_perkawinan VARCHAR(50) DEFAULT '',
+  status_mengandung VARCHAR(50) DEFAULT '',
+  alamat TEXT DEFAULT '',
+  anak_keberapa VARCHAR(50) DEFAULT '',
+  status_orang_tua VARCHAR(50) DEFAULT '',
+  tinggal_dengan_siapa VARCHAR(100) DEFAULT '',
+  agama VARCHAR(50) DEFAULT '',
+  suku_bangsa VARCHAR(100) DEFAULT '',
+  pendidikan_terakhir VARCHAR(50) DEFAULT '',
+  pekerjaan VARCHAR(150) DEFAULT '',
+  nama_instansi VARCHAR(255) DEFAULT '',
+  semester_kelas VARCHAR(50) DEFAULT '',
+  permintaan_atas_siapa VARCHAR(100) DEFAULT '',
+  masalah_utama TEXT DEFAULT '',
+  terakhir_ke_psikolog_psikiater VARCHAR(150) DEFAULT '',
+  history_psikolog_psikiater_lama TEXT DEFAULT '',
+  tanda_masalah TEXT DEFAULT '',
+  file_bukti_pembayaran VARCHAR(255) DEFAULT '',
+  data_hash VARCHAR(128) DEFAULT '',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_client_ruth_nama ON client_ruth (nama_lengkap);
+
+-- =============================================================================
+-- 4. COUNSELOR RECRUITMENT & ACTIVE ROSTER
+-- =============================================================================
 
 CREATE TABLE IF NOT EXISTS calon_counselor (
-  id SERIAL PRIMARY KEY,
+  id VARCHAR(100) PRIMARY KEY,
   nama VARCHAR(255) NOT NULL,
-  kelamin VARCHAR(10),
-  tempat_tgl_lahir VARCHAR(255),
-  no_wa VARCHAR(50),
-  email VARCHAR(255),
-  alamat TEXT,
-  posisi VARCHAR(100),
-  pengalaman TEXT,
-  file_cv VARCHAR(255),
-  komitmen_bulan INTEGER,
-  edited_by INTEGER REFERENCES account(id),
-  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  kelamin VARCHAR(10) DEFAULT '',
+  tempat_tgl_lahir VARCHAR(255) DEFAULT '',
+  no_wa VARCHAR(50) DEFAULT '',
+  email VARCHAR(255) DEFAULT '',
+  alamat TEXT DEFAULT '',
+  posisi VARCHAR(100) DEFAULT '',
+  pengalaman TEXT DEFAULT '',
+  file_cv VARCHAR(255) DEFAULT '',
+  komitmen_bulan INTEGER DEFAULT 0,
+  file_cv_komitmen_bulan VARCHAR(255) DEFAULT '',
+  status_seleksi VARCHAR(50) DEFAULT 'Pending',
+  data_hash VARCHAR(128) DEFAULT '',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_calon_counselor_status ON calon_counselor (status_seleksi);
 
 CREATE TABLE IF NOT EXISTS counselor (
-  id SERIAL PRIMARY KEY,
-  account_id INTEGER REFERENCES account(id),
+  id VARCHAR(100) PRIMARY KEY,
+  account_id VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   tgl_diterima DATE,
-  nama_lengkap VARCHAR(255) NOT NULL,
-  kelamin VARCHAR(10),
-  tempat_tgl_lahir VARCHAR(255),
-  usia INTEGER,
-  no_wa VARCHAR(50),
-  email VARCHAR(255),
-  alamat TEXT,
-  posisi VARCHAR(100),
-  pengalaman TEXT,
-  file_cv VARCHAR(255),
-  komitmen_bulan INTEGER,
-  status_aktif BOOLEAN DEFAULT TRUE,
-  edited_by INTEGER REFERENCES account(id),
-  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  nama VARCHAR(255) NOT NULL,
+  nama_lengkap VARCHAR(255) DEFAULT '',
+  kelamin VARCHAR(10) DEFAULT '',
+  tempat_tgl_lahir VARCHAR(255) DEFAULT '',
+  usia INTEGER DEFAULT 0,
+  no_wa VARCHAR(50) DEFAULT '',
+  email VARCHAR(255) DEFAULT '',
+  alamat TEXT DEFAULT '',
+  posisi VARCHAR(100) DEFAULT '',
+  keahlian_spesialisasi VARCHAR(255) DEFAULT '',
+  pengalaman TEXT DEFAULT '',
+  file_cv VARCHAR(255) DEFAULT '',
+  komitmen_bulan INTEGER DEFAULT 0,
+  status_aktif VARCHAR(20) DEFAULT 'Aktif',
+  status_aktif_bool BOOLEAN DEFAULT TRUE,
+  asal_calon_id VARCHAR(100) REFERENCES calon_counselor(id) ON DELETE SET NULL,
+  data_hash VARCHAR(128) DEFAULT '',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_counselor_status_aktif ON counselor (status_aktif);
+CREATE INDEX IF NOT EXISTS idx_counselor_account_id ON counselor (account_id);
+
+-- =============================================================================
+-- 5. COUNSELING LOGBOOK & CLINICAL RECORDS
+-- =============================================================================
 
 CREATE TABLE IF NOT EXISTS client_external_status (
-  id SERIAL PRIMARY KEY,
-  client_external_id INTEGER REFERENCES client_external(id) ON DELETE CASCADE,
+  id VARCHAR(100) PRIMARY KEY,
+  client_external_id VARCHAR(100) REFERENCES client_external(id) ON DELETE CASCADE,
   tgl_masuk DATE,
-  status_triase VARCHAR(50),
-  status_sesi VARCHAR(50),
-  edited_by INTEGER REFERENCES account(id),
+  status_triase VARCHAR(50) DEFAULT 'Belum Ditentukan',
+  status_sesi VARCHAR(50) DEFAULT 'Menunggu Sesi',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE INDEX IF NOT EXISTS idx_client_ext_status_client ON client_external_status (client_external_id);
+
 CREATE TABLE IF NOT EXISTS client_external_counseling_history (
-  id SERIAL PRIMARY KEY,
-  client_external_id INTEGER REFERENCES client_external(id) ON DELETE CASCADE,
-  counselor_id INTEGER REFERENCES counselor(id),
+  id VARCHAR(100) PRIMARY KEY,
+  jadwal_id VARCHAR(100),
+  folder_id VARCHAR(100) REFERENCES folders_klien(id) ON DELETE SET NULL,
+  klien_id VARCHAR(100),
+  client_external_id VARCHAR(100) REFERENCES client_external(id) ON DELETE CASCADE,
+  counselor_id VARCHAR(100) REFERENCES counselor(id) ON DELETE SET NULL,
+  nama_konselor VARCHAR(255) DEFAULT '',
   tanggal DATE NOT NULL,
   jam_mulai TIME NOT NULL,
   jam_selesai TIME NOT NULL,
-  inisial_klien VARCHAR(50),
-  keluhan_awal TEXT,
-  hasil_konseling TEXT,
-  intervensi TEXT,
-  sesi_lanjutan BOOLEAN DEFAULT FALSE,
-  alasan_keterangan TEXT,
-  catatan TEXT,
-  edited_by INTEGER REFERENCES account(id),
-  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  inisial_klien VARCHAR(50) DEFAULT '',
+  keluhan_awal TEXT DEFAULT '',
+  hasil_konseling TEXT DEFAULT '',
+  intervensi TEXT DEFAULT '',
+  riwayat_obat TEXT DEFAULT '',
+  sesi_lanjutan VARCHAR(10) DEFAULT 'Tidak',
+  alasan_keterangan TEXT DEFAULT '',
+  catatan TEXT DEFAULT '',
+  sesi_ke INTEGER DEFAULT 1,
+  data_hash VARCHAR(128) DEFAULT '',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_counseling_history_client ON client_external_counseling_history (client_external_id);
+CREATE INDEX IF NOT EXISTS idx_counseling_history_counselor ON client_external_counseling_history (counselor_id);
+CREATE INDEX IF NOT EXISTS idx_counseling_history_tanggal ON client_external_counseling_history (tanggal);
+
+-- =============================================================================
+-- 6. YAYASAN RUTH INFANT CARE & SHIFT SCHEDULING
+-- =============================================================================
 
 CREATE TABLE IF NOT EXISTS ruth_baby (
-  id SERIAL PRIMARY KEY,
+  id VARCHAR(100) PRIMARY KEY,
   nama VARCHAR(255) NOT NULL,
-  status VARCHAR(100),
-  tanggal_masuk DATE,
+  tempat_tanggal_lahir VARCHAR(255) DEFAULT '',
+  tanggal_masuk DATE NOT NULL,
   tanggal_keluar DATE,
-  edited_by INTEGER REFERENCES account(id),
-  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  berat_badan_kg NUMERIC(5,2) DEFAULT 0,
+  tinggi_badan_cm NUMERIC(5,2) DEFAULT 0,
+  panjang_badan_cm NUMERIC(5,2) DEFAULT 0,
+  status VARCHAR(100) DEFAULT 'Tinggal Di Yayasan',
+  catatan_medis TEXT DEFAULT '',
+  data_hash VARCHAR(128) DEFAULT '',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_ruth_baby_status ON ruth_baby (status);
+CREATE INDEX IF NOT EXISTS idx_ruth_baby_tgl_masuk ON ruth_baby (tanggal_masuk);
 
 CREATE TABLE IF NOT EXISTS ruth_babysitter (
-  id SERIAL PRIMARY KEY,
-  account_id INTEGER REFERENCES account(id),
+  id VARCHAR(100) PRIMARY KEY,
+  account_id VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   nama VARCHAR(255) NOT NULL,
-  tipe VARCHAR(50),
-  status VARCHAR(50),
-  email VARCHAR(255),
-  no_wa VARCHAR(50),
-  edited_by INTEGER REFERENCES account(id),
-  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  tipe VARCHAR(50) DEFAULT 'Tetap',
+  status VARCHAR(50) DEFAULT 'Aktif',
+  is_trained BOOLEAN DEFAULT TRUE,
+  training_status VARCHAR(50) DEFAULT 'Sudah Ditraining',
+  jam_manual NUMERIC(6,2) DEFAULT 0,
+  total_jam_asuh NUMERIC(6,2) DEFAULT 0,
+  tempat_tanggal_lahir VARCHAR(255) DEFAULT '',
+  alamat TEXT DEFAULT '',
+  email VARCHAR(255) DEFAULT '',
+  no_wa VARCHAR(50) DEFAULT '',
+  data_hash VARCHAR(128) DEFAULT '',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE INDEX IF NOT EXISTS idx_ruth_babysitter_status ON ruth_babysitter (status);
+CREATE INDEX IF NOT EXISTS idx_ruth_babysitter_account ON ruth_babysitter (account_id);
+
 CREATE TABLE IF NOT EXISTS ruth_jadwal (
-  id SERIAL PRIMARY KEY,
+  id VARCHAR(100) PRIMARY KEY,
   tanggal DATE NOT NULL,
-  jam_shift VARCHAR(50),
-  pengasuh_id INTEGER REFERENCES ruth_babysitter(id),
-  bayi_1_id INTEGER REFERENCES ruth_baby(id),
-  bayi_2_id INTEGER REFERENCES ruth_baby(id),
-  bayi_3_id INTEGER REFERENCES ruth_baby(id),
-  tipe_pengasuh VARCHAR(50),
-  keahlian VARCHAR(100),
-  catatan TEXT,
-  edited_by INTEGER REFERENCES account(id),
-  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+  pengasuh VARCHAR(255) DEFAULT '',
+  nama_pengasuh VARCHAR(255) DEFAULT '',
+  pengasuh_id VARCHAR(100) REFERENCES ruth_babysitter(id) ON DELETE SET NULL,
+  bayi_1_id VARCHAR(100) REFERENCES ruth_baby(id) ON DELETE SET NULL,
+  bayi_2_id VARCHAR(100) REFERENCES ruth_baby(id) ON DELETE SET NULL,
+  bayi_3_id VARCHAR(100) REFERENCES ruth_baby(id) ON DELETE SET NULL,
+  bayi_1 VARCHAR(255) DEFAULT '',
+  bayi_2 VARCHAR(255) DEFAULT '',
+  bayi_3 VARCHAR(255) DEFAULT '',
+  shift VARCHAR(50) DEFAULT '',
+  jam_shift VARCHAR(50) DEFAULT '',
+  shift_jam_manual VARCHAR(50) DEFAULT '',
+  durasi_jam NUMERIC(4,2) DEFAULT 8,
+  status VARCHAR(50) DEFAULT 'Hadir',
+  tipe_pengasuh VARCHAR(50) DEFAULT 'Tetap',
+  keahlian VARCHAR(100) DEFAULT '',
+  catatan TEXT DEFAULT '',
+  data_hash VARCHAR(128) DEFAULT '',
+  edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_ruth_jadwal_tanggal ON ruth_jadwal (tanggal);
+CREATE INDEX IF NOT EXISTS idx_ruth_jadwal_pengasuh ON ruth_jadwal (pengasuh_id);
+CREATE INDEX IF NOT EXISTS idx_ruth_jadwal_shift ON ruth_jadwal (shift);
+
+-- =============================================================================
+-- 7. AUDIT LOGS, ARCHIVE & SECURITY BACKUPS
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id VARCHAR(100) PRIMARY KEY,
+  timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  actor_name VARCHAR(255) NOT NULL,
+  actor_role VARCHAR(50) NOT NULL,
+  action VARCHAR(50) DEFAULT '',
+  action_type VARCHAR(50) NOT NULL,
+  entity VARCHAR(100) DEFAULT '',
+  entity_type VARCHAR(100) NOT NULL,
+  record_id VARCHAR(100) DEFAULT '',
+  entity_id VARCHAR(100) DEFAULT '',
+  details TEXT NOT NULL,
+  integrity_hash VARCHAR(128) DEFAULT '',
+  ip_address VARCHAR(50) DEFAULT '127.0.0.1'
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs (timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor_name);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs (action_type);
+
+CREATE TABLE IF NOT EXISTS password_reset_requests (
+  id VARCHAR(100) PRIMARY KEY,
+  username VARCHAR(100) NOT NULL,
+  nama VARCHAR(255) DEFAULT '',
+  email VARCHAR(255) DEFAULT '',
+  mode VARCHAR(20) DEFAULT 'ALL',
+  status VARCHAR(50) DEFAULT 'Menunggu Reset',
+  catatan TEXT DEFAULT '',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  resolved_at TIMESTAMP WITH TIME ZONE,
+  resolved_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
+  new_password VARCHAR(255)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pwd_reset_status ON password_reset_requests (status);
+
+CREATE TABLE IF NOT EXISTS database_backups (
+  id VARCHAR(100) PRIMARY KEY,
+  filename VARCHAR(255) NOT NULL,
+  timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  created_by VARCHAR(255) NOT NULL,
+  encryption_algorithm VARCHAR(50) DEFAULT 'AES-256-GCM',
+  sha256_checksum VARCHAR(128) NOT NULL,
+  records_count INTEGER DEFAULT 0,
+  size_bytes BIGINT DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS arsip_records (
+  id VARCHAR(100) PRIMARY KEY,
+  original_id VARCHAR(100) NOT NULL,
+  module VARCHAR(20) NOT NULL,
+  category VARCHAR(100) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  subtitle VARCHAR(255) DEFAULT '',
+  data JSONB NOT NULL,
+  archived_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  archived_by VARCHAR(255) NOT NULL,
+  reason TEXT DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_arsip_module_cat ON arsip_records (module, category);
 `;
 }

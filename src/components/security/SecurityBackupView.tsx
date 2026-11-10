@@ -138,6 +138,21 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
     setTimeout(() => setIsCopiedDdl(false), 2500);
   };
 
+  const downloadBackupFile = () => {
+    const backupObj = backupResult?.backup || (backupResult?.packageData ? { meta: backupResult.meta, packageData: backupResult.packageData } : backupResult);
+    if (!backupObj) return;
+    const blob = new Blob([JSON.stringify(backupObj, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const filename = backupResult?.meta?.filename || backupResult?.filename || `backup_boas_ruth_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const handleCreateBackup = async () => {
     setIsBackingUp(true);
     setBackupResult(null);
@@ -146,6 +161,21 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
       const res = await onCreateBackup(backupPassphrase);
       setBackupResult(res);
       showToast?.('Snapshot cadangan database terenkripsi AES-256 berhasil dibuat!', 'success');
+
+      // Automatically trigger browser download of the backup JSON file
+      const backupToDownload = res?.backup || (res?.packageData ? { meta: res.meta, packageData: res.packageData } : res);
+      if (backupToDownload) {
+        const blob = new Blob([JSON.stringify(backupToDownload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const filename = res?.meta?.filename || res?.filename || `backup_boas_ruth_${new Date().toISOString().split('T')[0]}.json`;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
     } catch (err: any) {
       setBackupError('Gagal membuat backup: ' + (err.message || 'Terjadi kesalahan sistem'));
       showToast?.('Gagal membuat backup.', 'error');
@@ -154,40 +184,41 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
     }
   };
 
-  const handleRestore = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!restorePayload.trim()) return;
+  const handleRestore = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!restorePayload.trim()) {
+      showToast?.('Silakan tempelkan data cadangan JSON terlebih dahulu.', 'error');
+      return;
+    }
+    if (!restorePassphrase.trim()) {
+      showToast?.('Kunci passphrase dekripsi diperlukan.', 'error');
+      return;
+    }
+    try {
+      JSON.parse(restorePayload);
+    } catch {
+      showToast?.('Format data backup tidak valid. Harus berupa JSON yang sah.', 'error');
+      return;
+    }
     setIsConfirmRestoreOpen(true);
   };
 
   const executeConfirmedRestore = async () => {
-    if (!restorePayload.trim()) return;
     setIsRestoring(true);
     setRestoreStatus(null);
     try {
-      const parsed = JSON.parse(restorePayload);
-      await onRestoreBackup(parsed, restorePassphrase);
-      setRestoreStatus('Berhasil memulihkan database dari snapshot terenkripsi AES-256!');
+      const parsedData = JSON.parse(restorePayload);
+      const res = await onRestoreBackup(parsedData, restorePassphrase);
+      setRestoreStatus('Pemulihan berhasil! ' + (res?.message || res?.result?.recordsCount ? `${res.result.recordsCount} rekaman dipulihkan.` : 'Database telah dipulihkan.'));
+      showToast?.('Database berhasil dipulihkan dari snapshot cadangan!', 'success');
       setIsConfirmRestoreOpen(false);
-      showToast?.('Database berhasil dipulihkan dari snapshot terenkripsi!', 'success');
+      setRestorePayload('');
     } catch (err: any) {
-      setRestoreStatus('Gagal restore: ' + (err.message || 'Format JSON atau passphrase salah'));
-      setIsConfirmRestoreOpen(false);
-      showToast?.('Gagal memulihkan database.', 'error');
+      setRestoreStatus('Gagal memulihkan: ' + (err.message || 'Kunci passphrase salah atau data rusak'));
+      showToast?.('Gagal memulihkan database. Periksa passphrase dan isi file backup.', 'error');
     } finally {
       setIsRestoring(false);
     }
-  };
-
-  const downloadBackupFile = () => {
-    if (!backupResult?.backup) return;
-    const blob = new Blob([JSON.stringify(backupResult.backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `boas-ruth-backup-${new Date().toISOString().split('T')[0]}.enc.json`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   // Generate random safe password
@@ -555,14 +586,15 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs space-y-2">
                     <div className="flex items-center space-x-2 text-emerald-800 font-bold">
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Backup Berhasil Dibuat! ({backupResult.backup.data_records_count} records)</span>
+                      <span>Backup Berhasil Dibuat! ({backupResult?.meta?.records_count || backupResult?.backup?.data_records_count || backupResult?.records_count || 0} records)</span>
                     </div>
                     <button
+                      type="button"
                       onClick={downloadBackupFile}
                       className="w-full py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-xs flex items-center justify-center space-x-1 cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>Download File Cadangan (.enc.json)</span>
+                      <span>Download File Cadangan (.json)</span>
                     </button>
                   </div>
                 )}
@@ -845,8 +877,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                 </h3>
               </div>
               <p className="text-xs text-gray-600 mt-1 max-w-2xl">
-                Wewenang Administrator: Admin BOAS (<strong>Kak Grace</strong>, <strong>Kak Lael</strong>) dan Admin RUTH (<strong>Kak Conny</strong>, <strong>Kak Lael</strong>) 
-                dapat membuat akun baru untuk staf konselor atau pengasuh yayasan.
+                Wewenang Administrator: Admin BOAS dan Admin RUTH dapat membuat akun baru untuk staf konselor atau pengasuh yayasan.
               </p>
             </div>
 
@@ -1288,7 +1319,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     Buat Akun Pengguna Baru
                   </h3>
                   <p className="text-xs text-gray-500">
-                    Admin BOAS (Kak Grace, Kak Lael) & Admin RUTH (Kak Conny, Kak Lael)
+                    Admin BOAS & Admin RUTH
                   </p>
                 </div>
               </div>
@@ -1439,8 +1470,8 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   <option value="boas_counselor">Konselor BOAS (Khusus Dashboard Kalender & Laporan Sesi Konseling)</option>
                   <option value="counselor">Konselor (Sama untuk BOAS & RUTH)</option>
                   <option value="admin">Head Admin</option>
-                  <option value="counselor_boas">Admin BOAS (Kak Grace)</option>
-                  <option value="counselor_ruth">Admin RUTH (Kak Conny)</option>
+                  <option value="counselor_boas">Admin BOAS</option>
+                  <option value="counselor_ruth">Admin RUTH</option>
                   <option value="ruth_coordinator">Koordinator Pengasuh / Relawan (RUTH)</option>
                 </select>
                 <div className="mt-1.5 p-2 bg-purple-50 border border-purple-100 rounded-lg text-[11px] text-[#3E0F8D] flex items-center space-x-1.5">
