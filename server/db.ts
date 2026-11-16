@@ -27,7 +27,6 @@ import {
   verifyPassword,
   generateSecureId
 } from './crypto.ts';
-import { generateInitialDummyData } from './dummyData.ts';
 
 /**
  * =============================================================================
@@ -252,30 +251,6 @@ class DatabaseStore {
   }
 
   public seedInitialData() {
-    const dummy = generateInitialDummyData();
-    this.daftarKonselor = dummy.daftarKonselor;
-    this.formulirKlien = dummy.formulirKlien;
-    this.penjadwalanKlien = dummy.penjadwalanKlien;
-    this.foldersKlien = dummy.foldersKlien;
-    this.laporanSesiKonseling = dummy.laporanSesiKonseling;
-    this.calonKonselor = dummy.calonKonselor;
-    this.dataPengasuh = dummy.dataPengasuh;
-    this.dataBayi = dummy.dataBayi;
-    this.jadwalPengasuh = dummy.jadwalPengasuh;
-    this.arsipBoas = [];
-    this.arsipRuth = [];
-    this.auditLogs = [];
-    this.backups = [];
-    this.users = JSON.parse(JSON.stringify(PRESET_USERS));
-    this.passwordResetRequests = [];
-    this.persistToDisk();
-  }
-
-  public resetAndSeedDummyData() {
-    this.seedInitialData();
-  }
-
-  public clearAllDummyData() {
     this.daftarKonselor = [];
     this.formulirKlien = [];
     this.penjadwalanKlien = [];
@@ -287,10 +262,10 @@ class DatabaseStore {
     this.jadwalPengasuh = [];
     this.arsipBoas = [];
     this.arsipRuth = [];
+    this.auditLogs = [];
+    this.backups = [];
+    this.users = JSON.parse(JSON.stringify(PRESET_USERS));
     this.passwordResetRequests = [];
-    if (!this.users || this.users.length === 0) {
-      this.users = JSON.parse(JSON.stringify(PRESET_USERS));
-    }
     this.persistToDisk();
   }
 

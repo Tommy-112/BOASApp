@@ -16,12 +16,14 @@ import {
   Calendar,
   UserCheck
 } from 'lucide-react';
-import { FormulirKlien } from '../../types';
+import { FormulirKlien, CalonKonselor } from '../../types';
 
 interface GoogleFormIntegrationModalProps {
   isOpen: boolean;
   onClose: () => void;
+  mode?: 'klien' | 'calon_konselor';
   onImportToDatabase?: (records: Omit<FormulirKlien, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[]) => Promise<void>;
+  onImportCalonToDatabase?: (records: Omit<CalonKonselor, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[]) => Promise<void>;
   onScheduleClient?: (record: any) => void;
 }
 
@@ -40,20 +42,28 @@ interface ParsedGFormRecord {
   pekerjaan: string;
   agama: string;
   masalah_utama: string;
+  tempat_tgl_lahir?: string;
+  posisi?: string;
+  pengalaman?: string;
+  file_cv_komitmen_bulan?: string;
   rawRecord: Record<string, string>;
 }
 
 export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProps> = ({
   isOpen,
   onClose,
+  mode = 'klien',
   onImportToDatabase,
+  onImportCalonToDatabase,
   onScheduleClient,
 }) => {
+  const isCalonMode = mode === 'calon_konselor';
+  const storageUrlKey = isCalonMode ? 'boas_calon_konselor_gform_csv_url' : 'boas_gform_csv_url';
   const [activeTab, setActiveTab] = useState<'upload' | 'settings'>('upload');
 
   // Modul 1: Settings & Live URL State
   const [liveUrl, setLiveUrl] = useState<string>(() => {
-    return localStorage.getItem('boas_gform_csv_url') || '';
+    return localStorage.getItem(storageUrlKey) || '';
   });
   const [isFetchingLive, setIsFetchingLive] = useState(false);
   const [liveUrlError, setLiveUrlError] = useState<string | null>(null);
@@ -144,6 +154,10 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
       const idxPekerjaan = findHeaderIndex('pekerjaan', 'profesi');
       const idxAgama = findHeaderIndex('agama');
       const idxMasalah = findHeaderIndex('masalah utama', 'keluhan', 'alasan', 'kendala', 'cerita', 'bantuan');
+      const idxTtl = findHeaderIndex('tempat & tanggal lahir', 'tempat tanggal lahir', 'ttl', 'tanggal lahir');
+      const idxPosisi = findHeaderIndex('posisi', 'spesialisasi', 'keahlian', 'jabatan');
+      const idxPengalaman = findHeaderIndex('pengalaman', 'riwayat');
+      const idxCv = findHeaderIndex('cv', 'komitmen', 'berkas', 'dokumen', 'portofolio');
 
       const records: ParsedGFormRecord[] = [];
 
@@ -156,7 +170,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
           raw[h] = cells[hIdx] || '';
         });
 
-        const rawNama = idxNama !== -1 ? cells[idxNama] : cells[1] || 'Klien Tanpa Nama';
+        const rawNama = idxNama !== -1 ? cells[idxNama] : cells[1] || (isCalonMode ? 'Calon Tanpa Nama' : 'Klien Tanpa Nama');
         if (!rawNama.trim()) continue;
 
         const rawKelamin = idxKelamin !== -1 ? cells[idxKelamin].toUpperCase() : '';
@@ -183,6 +197,10 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
           pekerjaan: idxPekerjaan !== -1 ? cells[idxPekerjaan] : '',
           agama: idxAgama !== -1 ? cells[idxAgama] : '',
           masalah_utama: idxMasalah !== -1 && cells[idxMasalah] ? cells[idxMasalah] : 'Pendaftaran melalui Google Form',
+          tempat_tgl_lahir: idxTtl !== -1 ? cells[idxTtl] : '',
+          posisi: idxPosisi !== -1 && cells[idxPosisi] ? cells[idxPosisi] : 'Konselor',
+          pengalaman: idxPengalaman !== -1 && cells[idxPengalaman] ? cells[idxPengalaman] : '-',
+          file_cv_komitmen_bulan: idxCv !== -1 && cells[idxCv] ? cells[idxCv] : 'Terlampir di Google Form',
           rawRecord: raw,
         };
 
@@ -247,7 +265,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
     setFeedbackMessage(null);
 
     try {
-      localStorage.setItem('boas_gform_csv_url', trimmed);
+      localStorage.setItem(storageUrlKey, trimmed);
       const res = await fetch(trimmed);
       if (!res.ok) {
         throw new Error(`Server Google merespon dengan status ${res.status}. Pastikan sheet sudah di-'Publish to web' sebagai CSV.`);
@@ -278,9 +296,13 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
     setSelectedRecordIds(next);
   };
 
-  // Import selected rows into BOAS Intake database
+  // Import selected rows into BOAS database
   const handleImportSelected = async () => {
-    if (!onImportToDatabase) return;
+    if (isCalonMode) {
+      if (!onImportCalonToDatabase) return;
+    } else if (!onImportToDatabase) {
+      return;
+    }
     const selected = parsedRecords.filter((r) => selectedRecordIds.has(r.id));
     if (selected.length === 0) {
       setFeedbackMessage({ type: 'info', text: 'Pilih minimal satu baris data untuk diimpor ke database.' });
@@ -289,43 +311,60 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
 
     setIsImporting(true);
     try {
-      const toImport: Omit<FormulirKlien, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[] = selected.map((s) => ({
-        timestamp: s.timestamp,
-        client_category: (s.status_mengandung && s.status_mengandung.toLowerCase() !== 'tidak' ? 'client_ruth' : 'client_external'),
-        informed_consent: true,
-        source: 'GForm_Sync' as const,
-        nama_lengkap: s.nama_lengkap,
-        nama_panggilan: s.nama_panggilan,
-        kelamin: s.kelamin,
-        usia: s.usia !== null ? Number(s.usia) : 25,
-        no_wa: s.no_wa || '',
-        email: s.email || '',
-        alamat: s.alamat || '',
-        status_perkawinan: 'Belum Menikah',
-        status_mengandung: 'Tidak',
-        pekerjaan: s.pekerjaan || '',
-        agama: s.agama || '',
-        masalah_utama: s.masalah_utama,
-        tempat_tanggal_lahir: '',
-        suku_bangsa: '',
-        anak_keberapa: '1',
-        status_orang_tua: 'Lengkap Bersama',
-        tinggal_dengan_siapa: 'Orang Tua',
-        pendidikan_terakhir: 'S1',
-        nama_instansi: '',
-        semester_kelas: '',
-        permintaan_atas_siapa: 'Sendiri',
-        terakhir_ke_psikolog_psikiater: 'Belum Pernah',
-        history_psikolog_psikiater_lama: '',
-        riwayat_obat: '',
-        tanda_masalah: '',
-        file_bukti_pembayaran: '',
-      }));
-
-      await onImportToDatabase(toImport);
+      if (isCalonMode && onImportCalonToDatabase) {
+        const toImport: Omit<CalonKonselor, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[] = selected.map((s) => ({
+          nama: s.nama_lengkap,
+          kelamin: s.kelamin,
+          tempat_tgl_lahir: s.tempat_tgl_lahir || '-',
+          no_wa: s.no_wa || '-',
+          email: s.email || '-',
+          alamat: s.alamat || '-',
+          posisi: s.posisi || 'Konselor',
+          pengalaman: s.pengalaman || '-',
+          file_cv_komitmen_bulan: s.file_cv_komitmen_bulan || 'Terlampir di Google Form',
+          status_seleksi: 'Screening Dokumen',
+        }));
+        await onImportCalonToDatabase(toImport);
+      } else if (onImportToDatabase) {
+        const toImport: Omit<FormulirKlien, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[] = selected.map((s) => ({
+          timestamp: s.timestamp,
+          client_category: (s.status_mengandung && s.status_mengandung.toLowerCase() !== 'tidak' ? 'client_ruth' : 'client_external'),
+          informed_consent: true,
+          source: 'GForm_Sync' as const,
+          nama_lengkap: s.nama_lengkap,
+          nama_panggilan: s.nama_panggilan,
+          kelamin: s.kelamin,
+          usia: s.usia !== null ? Number(s.usia) : 25,
+          no_wa: s.no_wa || '',
+          email: s.email || '',
+          alamat: s.alamat || '',
+          status_perkawinan: 'Belum Menikah',
+          status_mengandung: 'Tidak',
+          pekerjaan: s.pekerjaan || '',
+          agama: s.agama || '',
+          masalah_utama: s.masalah_utama,
+          tempat_tanggal_lahir: '',
+          suku_bangsa: '',
+          anak_keberapa: '1',
+          status_orang_tua: 'Lengkap Bersama',
+          tinggal_dengan_siapa: 'Orang Tua',
+          pendidikan_terakhir: 'S1',
+          nama_instansi: '',
+          semester_kelas: '',
+          permintaan_atas_siapa: 'Sendiri',
+          terakhir_ke_psikolog_psikiater: 'Belum Pernah',
+          history_psikolog_psikiater_lama: '',
+          riwayat_obat: '',
+          tanda_masalah: '',
+          file_bukti_pembayaran: '',
+        }));
+        await onImportToDatabase(toImport);
+      }
       setFeedbackMessage({
         type: 'success',
-        text: `Sukses! ${selected.length} respons Google Form berhasil diimpor ke Formulir Intake BOAS dengan hashing integritas.`,
+        text: isCalonMode
+          ? `Sukses! ${selected.length} data calon konselor berhasil diimpor ke Database BOAS.`
+          : `Sukses! ${selected.length} respons Google Form berhasil diimpor ke Formulir Intake BOAS dengan hashing integritas.`,
       });
       // Clear selected from parsed list
       setParsedRecords((prev) => prev.filter((r) => !selectedRecordIds.has(r.id)));
@@ -364,13 +403,15 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
             </div>
             <div>
               <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2">
-                Integrasi & Impor Respon Google Form
+                {isCalonMode ? 'Integrasi & Impor Calon Konselor (Google Form)' : 'Integrasi & Impor Respon Google Form'}
                 <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#E4DA72] text-[#3E0F8D]">
                   Modul 1 & Modul 2
                 </span>
               </h2>
               <p className="text-xs sm:text-sm text-purple-200">
-                Baca hasil respon pendaftaran Google Form secara lokal dari file CSV atau via Tautan Live Sheets.
+                {isCalonMode
+                  ? 'Baca hasil respon pendaftaran calon konselor secara lokal dari file CSV atau via Tautan Live Sheets.'
+                  : 'Baca hasil respon pendaftaran Google Form secara lokal dari file CSV atau via Tautan Live Sheets.'}
               </p>
             </div>
           </div>
@@ -541,12 +582,12 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
                             <th className="p-3">Waktu / Timestamp</th>
                             <th className="p-3">Nama Lengkap</th>
                             <th className="p-3">Kontak / WhatsApp</th>
-                            <th className="p-3">Keluhan / Masalah</th>
+                            <th className="p-3">{isCalonMode ? 'Posisi / Pengalaman' : 'Keluhan / Masalah'}</th>
                             <th className="p-3 text-right">Aksi</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
-                          {filteredRecords.map((rec, idx) => {
+                          {filteredRecords.map((rec) => {
                             const isSelected = selectedRecordIds.has(rec.id);
                             return (
                               <tr key={rec.id} className={`hover:bg-purple-50/40 transition-colors ${isSelected ? 'bg-purple-50/20' : ''}`}>
@@ -561,7 +602,9 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
                                 <td className="p-3 text-gray-500 whitespace-nowrap text-xs">{rec.timestamp}</td>
                                 <td className="p-3 font-bold text-gray-900">{rec.nama_lengkap}</td>
                                 <td className="p-3 text-gray-700 font-mono text-xs">{rec.no_wa || '-'}</td>
-                                <td className="p-3 text-gray-600 max-w-xs truncate">{rec.masalah_utama}</td>
+                                <td className="p-3 text-gray-600 max-w-xs truncate">
+                                  {isCalonMode ? `${rec.posisi || 'Konselor'} (${rec.pengalaman || '-'})` : rec.masalah_utama}
+                                </td>
                                 <td className="p-3 text-right whitespace-nowrap">
                                   <button
                                     onClick={() => setSelectedDetailRecord(rec)}
@@ -682,24 +725,45 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
                   <span className="text-gray-900 font-medium">{selectedDetailRecord.email || '-'}</span>
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="p-3 bg-gray-50 rounded-xl">
-                  <span className="text-gray-500 font-semibold block text-xs">Jenis Kelamin</span>
-                  <span className="text-gray-900 font-medium">{selectedDetailRecord.kelamin === 'L' ? 'Laki-Laki' : 'Perempuan'}</span>
-                </div>
-                <div className="p-3 bg-gray-50 rounded-xl">
-                  <span className="text-gray-500 font-semibold block text-xs">Usia</span>
-                  <span className="text-gray-900 font-medium">{selectedDetailRecord.usia ? `${selectedDetailRecord.usia} tahun` : '-'}</span>
-                </div>
-                <div className="p-3 bg-gray-50 rounded-xl">
-                  <span className="text-gray-500 font-semibold block text-xs">Status Nikah</span>
-                  <span className="text-gray-900 font-medium">{selectedDetailRecord.status_perkawinan || '-'}</span>
-                </div>
-              </div>
-              <div className="p-3 bg-gray-50 rounded-xl">
-                <span className="text-gray-500 font-semibold block text-xs">Keluhan / Masalah Utama</span>
-                <p className="text-gray-900 mt-1 leading-relaxed">{selectedDetailRecord.masalah_utama}</p>
-              </div>
+              {isCalonMode ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="p-3 bg-gray-50 rounded-xl">
+                      <span className="text-gray-500 font-semibold block text-xs">Posisi / Spesialisasi</span>
+                      <span className="text-gray-900 font-medium">{selectedDetailRecord.posisi || '-'}</span>
+                    </div>
+                    <div className="p-3 bg-gray-50 rounded-xl">
+                      <span className="text-gray-500 font-semibold block text-xs">Tempat & Tgl Lahir</span>
+                      <span className="text-gray-900 font-medium">{selectedDetailRecord.tempat_tgl_lahir || '-'}</span>
+                    </div>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-xl">
+                    <span className="text-gray-500 font-semibold block text-xs">Pengalaman & CV / Komitmen</span>
+                    <p className="text-gray-900 mt-1 leading-relaxed">{selectedDetailRecord.pengalaman || '-'} • {selectedDetailRecord.file_cv_komitmen_bulan || '-'}</p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="p-3 bg-gray-50 rounded-xl">
+                      <span className="text-gray-500 font-semibold block text-xs">Jenis Kelamin</span>
+                      <span className="text-gray-900 font-medium">{selectedDetailRecord.kelamin === 'L' ? 'Laki-Laki' : 'Perempuan'}</span>
+                    </div>
+                    <div className="p-3 bg-gray-50 rounded-xl">
+                      <span className="text-gray-500 font-semibold block text-xs">Usia</span>
+                      <span className="text-gray-900 font-medium">{selectedDetailRecord.usia ? `${selectedDetailRecord.usia} tahun` : '-'}</span>
+                    </div>
+                    <div className="p-3 bg-gray-50 rounded-xl">
+                      <span className="text-gray-500 font-semibold block text-xs">Status Nikah</span>
+                      <span className="text-gray-900 font-medium">{selectedDetailRecord.status_perkawinan || '-'}</span>
+                    </div>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-xl">
+                    <span className="text-gray-500 font-semibold block text-xs">Keluhan / Masalah Utama</span>
+                    <p className="text-gray-900 mt-1 leading-relaxed">{selectedDetailRecord.masalah_utama}</p>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="pt-2 flex justify-end">

@@ -1,19 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
-import { PenjadwalanKlienView } from './components/boas/PenjadwalanKlienView';
-import { DaftarKonselorView } from './components/boas/DaftarKonselorView';
-import { CalonKonselorView } from './components/boas/CalonKonselorView';
-import { LaporanSesiKonselingView } from './components/boas/LaporanSesiKonselingView';
-import { FormulirKlienView } from './components/boas/FormulirKlienView';
-import { DashboardCalendarView } from './components/dashboard/DashboardCalendarView';
-import { DataPengasuhView } from './components/ruth/DataPengasuhView';
-import { DataBayiView } from './components/ruth/DataBayiView';
-import { JadwalPengasuhView } from './components/ruth/JadwalPengasuhView';
-import { ArchiveView } from './components/archive/ArchiveView';
-import { SecurityBackupView } from './components/security/SecurityBackupView';
-import { AuditLogsView } from './components/security/AuditLogsView';
 import { HamburgerMenuDrawer } from './components/HamburgerMenuDrawer';
 import { KonselorAccountInfoModal } from './components/boas/KonselorAccountInfoModal';
+
+const PenjadwalanKlienView = lazy(() => import('./components/boas/PenjadwalanKlienView').then((m) => ({ default: m.PenjadwalanKlienView })));
+const DaftarKonselorView = lazy(() => import('./components/boas/DaftarKonselorView').then((m) => ({ default: m.DaftarKonselorView })));
+const CalonKonselorView = lazy(() => import('./components/boas/CalonKonselorView').then((m) => ({ default: m.CalonKonselorView })));
+const LaporanSesiKonselingView = lazy(() => import('./components/boas/LaporanSesiKonselingView').then((m) => ({ default: m.LaporanSesiKonselingView })));
+const FormulirKlienView = lazy(() => import('./components/boas/FormulirKlienView').then((m) => ({ default: m.FormulirKlienView })));
+const DashboardCalendarView = lazy(() => import('./components/dashboard/DashboardCalendarView').then((m) => ({ default: m.DashboardCalendarView })));
+const DataPengasuhView = lazy(() => import('./components/ruth/DataPengasuhView').then((m) => ({ default: m.DataPengasuhView })));
+const DataBayiView = lazy(() => import('./components/ruth/DataBayiView').then((m) => ({ default: m.DataBayiView })));
+const JadwalPengasuhView = lazy(() => import('./components/ruth/JadwalPengasuhView').then((m) => ({ default: m.JadwalPengasuhView })));
+const ArchiveView = lazy(() => import('./components/archive/ArchiveView').then((m) => ({ default: m.ArchiveView })));
+const SecurityBackupView = lazy(() => import('./components/security/SecurityBackupView').then((m) => ({ default: m.SecurityBackupView })));
+const AuditLogsView = lazy(() => import('./components/security/AuditLogsView').then((m) => ({ default: m.AuditLogsView })));
 
 import { 
   UserAccount, 
@@ -54,15 +55,16 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [currentUser, setCurrentUser] = useState<UserAccount>({
-    id: 'usr-lael',
-    username: 'KakLael',
-    name: 'KakLael',
+  const emptyUser: UserAccount = {
+    id: '',
+    username: '',
+    name: '',
     email: '',
-    role: 'admin',
+    role: 'security_auditor',
     mode: 'BOAS',
     avatar: '',
-  });
+  };
+  const [currentUser, setCurrentUser] = useState<UserAccount>(emptyUser);
   const [availableUsers, setAvailableUsers] = useState<UserAccount[]>([]);
   const [appMode, setAppMode] = useState<AppMode>('BOAS');
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
@@ -212,28 +214,31 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  // Fetch all initial data from backend API
+  const authFetch = useCallback((url: string, init?: RequestInit) => {
+    const token = localStorage.getItem('boas_auth_token');
+    const existingHeaders = (init?.headers || {}) as Record<string, string>;
+    const headers: Record<string, string> = {
+      ...existingHeaders,
+      'x-user-role': currentUser.role,
+      'x-user-id': currentUser.id,
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return fetch(url, { ...init, headers });
+  }, [currentUser.role, currentUser.id]);
+
+  // Fetch all initial data from backend API based on user role permissions
   const loadData = useCallback(async () => {
     try {
       setIsLoading(true);
 
       const safeFetchJson = async (url: string) => {
         try {
-          const token = localStorage.getItem('boas_auth_token');
-          const headers: Record<string, string> = {
-            'x-user-role': currentUser.role,
-            'x-user-id': currentUser.id,
-          };
-          if (token) {
-            headers['Authorization'] = `Bearer ${token}`;
-          }
-          const res = await fetch(url, { headers });
-          if (!res.ok) {
-            return null;
-          }
-          const text = await res.text();
-          return JSON.parse(text);
-        } catch (e) {
+          const res = await authFetch(url);
+          if (!res.ok) return null;
+          return JSON.parse(await res.text());
+        } catch {
           return null;
         }
       };
@@ -247,13 +252,12 @@ export default function App() {
         else if (res && Array.isArray(res.logs)) items = res.logs;
         else if (res && Array.isArray(res.users)) items = res.users;
 
-        return items.map((x) => {
-          if (x && x.item && typeof x.item === 'object') {
-            return { ...x, ...x.item };
-          }
-          return x;
-        });
+        return items.map((x) => (x && x.item && typeof x.item === 'object' ? { ...x, ...x.item } : x));
       };
+
+      const canLoadBoas = currentUser.role !== 'counselor_ruth';
+      const canLoadRuth = currentUser.role !== 'counselor_boas' && !isBoasCounselorUser(currentUser);
+      const canLoadAudit = currentUser.role === 'admin' || Boolean(currentUser.permissions?.can_view_audit_trail);
 
       const [
         usersRes,
@@ -272,20 +276,18 @@ export default function App() {
         resetRequestsRes,
       ] = await Promise.all([
         safeFetchJson('/api/auth/users'),
-        safeFetchJson('/api/boas/penjadwalan-klien'),
-        safeFetchJson('/api/boas/calon-konselor'),
-        safeFetchJson('/api/boas/daftar-konselor'),
-        safeFetchJson('/api/boas/folders-klien'),
-        safeFetchJson('/api/boas/laporan-sesi-konseling'),
-        safeFetchJson('/api/boas/formulir-klien'),
-        safeFetchJson('/api/ruth/pengasuh'),
-        safeFetchJson('/api/ruth/bayi'),
-        safeFetchJson('/api/ruth/jadwal'),
-        safeFetchJson('/api/boas/arsip'),
-        safeFetchJson('/api/ruth/arsip'),
-        currentUser.role === 'admin' || currentUser.permissions?.can_view_audit_trail
-          ? safeFetchJson('/api/security/audit-logs')
-          : Promise.resolve(null),
+        canLoadBoas ? safeFetchJson('/api/boas/penjadwalan-klien') : Promise.resolve(null),
+        canLoadBoas ? safeFetchJson('/api/boas/calon-konselor') : Promise.resolve(null),
+        canLoadBoas ? safeFetchJson('/api/boas/daftar-konselor') : Promise.resolve(null),
+        canLoadBoas ? safeFetchJson('/api/boas/folders-klien') : Promise.resolve(null),
+        canLoadBoas ? safeFetchJson('/api/boas/laporan-sesi-konseling') : Promise.resolve(null),
+        canLoadBoas ? safeFetchJson('/api/boas/formulir-klien') : Promise.resolve(null),
+        canLoadRuth ? safeFetchJson('/api/ruth/pengasuh') : Promise.resolve(null),
+        canLoadRuth ? safeFetchJson('/api/ruth/bayi') : Promise.resolve(null),
+        canLoadRuth ? safeFetchJson('/api/ruth/jadwal') : Promise.resolve(null),
+        canLoadBoas ? safeFetchJson('/api/boas/arsip') : Promise.resolve(null),
+        canLoadRuth ? safeFetchJson('/api/ruth/arsip') : Promise.resolve(null),
+        canLoadAudit ? safeFetchJson('/api/security/audit-logs') : Promise.resolve(null),
         safeFetchJson('/api/auth/password-reset-requests'),
       ]);
 
@@ -316,7 +318,7 @@ export default function App() {
     } finally {
       setIsLoading(false);
     }
-  }, [currentUser.role]);
+  }, [authFetch, currentUser.role, currentUser.account_type, currentUser.username, currentUser.permissions?.can_view_audit_trail]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -371,6 +373,21 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('boas_auth_token');
     setIsAuthenticated(false);
+    setCurrentUser(emptyUser);
+    setAvailableUsers([]);
+    setPenjadwalanKlien([]);
+    setCalonKonselor([]);
+    setDaftarKonselor([]);
+    setFoldersKlien([]);
+    setLaporanSesiKonseling([]);
+    setFormulirKlien([]);
+    setDataPengasuh([]);
+    setDataBayi([]);
+    setJadwalPengasuh([]);
+    setArchivedBoas([]);
+    setArchivedRuth([]);
+    setAuditLogs([]);
+    setPasswordResetRequests([]);
     setLoginUsername('');
     setLoginPassword('');
     setLoginError('');
@@ -408,21 +425,6 @@ export default function App() {
       showToast(err.message || 'Terjadi kesalahan sistem.', 'error');
     } finally {
       setIsSubmittingForgot(false);
-    }
-  };
-
-  // Role switching
-  const handleSwitchUser = (userId: string) => {
-    const targetUser = availableUsers.find((u) => u.id === userId);
-    if (targetUser) {
-      setCurrentUser(targetUser);
-      setAppMode(targetUser.mode);
-      if (targetUser.mode === 'BOAS') {
-        setActiveTab('penjadwalan-klien');
-      } else {
-        setActiveTab('data-pengasuh');
-      }
-      showToast(`Beralih ke akun ${targetUser.name} (${targetUser.role.replace('_', ' ')})`);
     }
   };
 
@@ -499,20 +501,6 @@ export default function App() {
     }
 
     setActiveTab(tab);
-  };
-
-  const authFetch = (url: string, init?: RequestInit) => {
-    const token = localStorage.getItem('boas_auth_token');
-    const existingHeaders = (init?.headers || {}) as Record<string, string>;
-    const headers: Record<string, string> = {
-      ...existingHeaders,
-      'x-user-role': currentUser.role,
-      'x-user-id': currentUser.id,
-    };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    return fetch(url, { ...init, headers });
   };
 
   const canEdit = currentUser.role !== 'security_auditor';
@@ -1255,63 +1243,6 @@ export default function App() {
             >
               {isLoggingIn ? 'Loading...' : 'Login'}
             </button>
-
-            {/* Quick Test Accounts for instant verification */}
-            <div className="pt-2 border-t border-gray-100 space-y-1.5">
-              <span className="text-[10px] font-bold text-gray-500 block text-center uppercase tracking-wider">
-                Akun Uji Coba Cepat:
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginUsername('KakEriska');
-                    setLoginPassword('Eriska123');
-                    setLoginError('');
-                  }}
-                  className="p-1.5 rounded-lg border border-purple-300 bg-purple-50 hover:bg-purple-100 text-left cursor-pointer transition-colors"
-                >
-                  <p className="text-[11px] font-bold text-[#3E0F8D] leading-tight">KakEriska</p>
-                  <p className="text-[9px] text-purple-700">Konselor BOAS</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginUsername('KakGrace');
-                    setLoginPassword('Grace123');
-                    setLoginError('');
-                  }}
-                  className="p-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-left cursor-pointer transition-colors"
-                >
-                  <p className="text-[11px] font-bold text-gray-800 leading-tight">KakGrace</p>
-                  <p className="text-[9px] text-gray-500">Admin BOAS</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginUsername('KakConny');
-                    setLoginPassword('Conny123');
-                    setLoginError('');
-                  }}
-                  className="p-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-left cursor-pointer transition-colors"
-                >
-                  <p className="text-[11px] font-bold text-gray-800 leading-tight">KakConny</p>
-                  <p className="text-[9px] text-gray-500">Admin RUTH</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginUsername('KakLael');
-                    setLoginPassword('Lael123');
-                    setLoginError('');
-                  }}
-                  className="p-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-left cursor-pointer transition-colors"
-                >
-                  <p className="text-[11px] font-bold text-gray-800 leading-tight">KakLael</p>
-                  <p className="text-[9px] text-gray-500">Head Admin</p>
-                </button>
-              </div>
-            </div>
           </form>
         </div>
 
@@ -1468,10 +1399,8 @@ export default function App() {
       {/* Main Navbar (clean header with hamburger menu button & clean active profile) */}
       <Navbar
         currentUser={currentUser}
-        availableUsers={availableUsers}
         appMode={appMode}
         onSwitchMode={handleSwitchMode}
-        onSwitchUser={handleSwitchUser}
         onLogout={handleLogout}
         isMaskedPHI={isMaskedPHI}
         onToggleMaskPHI={() => setIsMaskedPHI(!isMaskedPHI)}
@@ -1483,7 +1412,6 @@ export default function App() {
         dataBayi={dataBayi}
         passwordResetRequests={passwordResetRequests}
         onSelectTab={handleSelectTab}
-        onReloadData={loadData}
         onOpenAccountInfo={handleOpenNavbarAccountInfo}
       />
 
@@ -1508,7 +1436,15 @@ export default function App() {
             <p className="text-sm font-bold text-[#3E0F8D]">Memuat Database Sistem...</p>
           </div>
         ) : (
-          <div>
+          <Suspense
+            fallback={
+              <div className="flex flex-col items-center justify-center py-20">
+                <div className="w-10 h-10 border-4 border-[#3E0F8D] border-t-[#E4DA72] rounded-full animate-spin mb-3" />
+                <p className="text-xs font-bold text-[#3E0F8D]">Memuat Halaman...</p>
+              </div>
+            }
+          >
+            <div>
             {/* Unified Dashboard & Visual Calendar */}
             {activeTab === 'dashboard' && (
               <DashboardCalendarView
@@ -1686,7 +1622,8 @@ export default function App() {
             {activeTab === 'audit-logs' && (currentUser.role === 'admin' || currentUser.permissions?.can_view_audit_trail) && (
               <AuditLogsView logs={auditLogs} currentUser={currentUser} showToast={showToast} />
             )}
-          </div>
+            </div>
+          </Suspense>
         )}
       </main>
 

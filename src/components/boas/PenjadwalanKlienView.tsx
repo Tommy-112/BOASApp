@@ -78,19 +78,9 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<PenjadwalanKlien | null>(null);
-  const [inputMethod, setInputMethod] = useState<'manual' | 'gform'>('manual');
   
   // Quick triase change inline state
   const [triaseUpdatingId, setTriaseUpdatingId] = useState<string | null>(null);
-
-  // Fetching state & notification (success / failure feedback)
-  const [isFetchingGForm, setIsFetchingGForm] = useState(false);
-  const [fetchNotification, setFetchNotification] = useState<{
-    type: 'success' | 'error';
-    title: string;
-    message: string;
-    data?: any;
-  } | null>(null);
 
   const [detailPenjadwalanModal, setDetailPenjadwalanModal] = useState<PenjadwalanKlien | null>(null);
 
@@ -164,80 +154,8 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
     }
   };
 
-  /**
-   * =============================================================================
-   * DEVELOPER GOOGLE FORMS INTEGRATION HOOK
-   * =============================================================================
-   * Fungsi di bawah ini memfasilitasi penarikan live data dari Google Form
-   * dan memberikan umpan balik notifikasi (berhasil / gagal) secara visual.
-   * 
-   * Petunjuk Integrasi Mandiri:
-   * 1. Hubungkan URL webhook Google Apps Script Web App atau Google Sheets REST API.
-   * 2. Endpoint backend /api/boas/klien/gform-fetch akan mengonversi respon ke DataKlien.
-   * 3. Parameter simulateError disediakan untuk menguji tampilan notifikasi gagal.
-   * =============================================================================
-   */
-  const handleFetchGForm = async (simulateError: boolean = false) => {
-    setIsFetchingGForm(true);
-    setFetchNotification(null);
-
-    try {
-      const res = await fetch('/api/boas/klien/gform-fetch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ simulateError }),
-      });
-
-      const result = await res.json();
-
-      if (res.ok && result.success) {
-        // Notifikasi Berhasil
-        setFetchNotification({
-          type: 'success',
-          title: 'Berhasil Menarik Data dari Google Form!',
-          message: result.message || '1 formulir pendaftaran baru berhasil disinkronkan ke database.',
-          data: result.client,
-        });
-
-        // Masukkan data baru ke state klien jika disediakan
-        if (result.client) {
-          await onAdd({
-            nama: result.client.nama,
-            tgl_masuk: result.client.tgl_masuk,
-            alamat: result.client.alamat,
-            email: result.client.email,
-            kelamin: result.client.kelamin,
-            status_triase: result.client.status_triase,
-            status_sesi: result.client.status_sesi,
-            suku_bangsa: result.client.suku_bangsa || '',
-            agama: result.client.agama || '',
-            no_wa: result.client.no_wa || '',
-          });
-        }
-      } else {
-        // Notifikasi Gagal
-        setFetchNotification({
-          type: 'error',
-          title: 'Gagal Menarik Data dari Google Form',
-          message: result.error || 'Server Google Form tidak merespons. Pastikan endpoint webhook atau izin Google Sheets aktif.',
-        });
-      }
-    } catch (err: any) {
-      // Notifikasi Error Jaringan / Network Failure
-      setFetchNotification({
-        type: 'error',
-        title: 'Gagal Menarik Data dari Google Form',
-        message: 'Koneksi jaringan terputus atau URL Google Form tidak dapat dijangkau (Network Error).',
-      });
-    } finally {
-      setIsFetchingGForm(false);
-    }
-  };
-
   const openAddModal = () => {
     setEditingItem(null);
-    setInputMethod('manual');
-    setFetchNotification(null);
     setFormData({
       ...defaultFormData,
       pj_konselor: daftarKonselor[0]?.nama || 'Konselor Utama',
@@ -253,8 +171,6 @@ export const PenjadwalanKlienView: React.FC<PenjadwalanKlienViewProps> = ({
 
   const openEditModal = (item: PenjadwalanKlien) => {
     setEditingItem(item);
-    setInputMethod('manual');
-    setFetchNotification(null);
     const jamSesiStr = item.jam_sesi || '09:00 - 10:00';
     const parts = jamSesiStr.split('-').map((s) => s.trim());
     const initialStart = item.jam_mulai || parts[0] || '09:00';

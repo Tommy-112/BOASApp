@@ -1,18 +1,11 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { 
-  ShieldCheck, 
-  UserCheck, 
   User,
   LogOut,
-  Lock, 
   Eye, 
   EyeOff, 
   Menu, 
-  X, 
-  RefreshCw,
-  HeartHandshake,
-  Baby,
-  ChevronDown
+  X
 } from 'lucide-react';
 import { UserAccount, AppMode, UserRole, PenjadwalanKlien, FormulirKlien, JadwalPengasuh, DataBayi, ActiveTab, PasswordResetRequest } from '../types';
 import { NotificationDropdown } from './common/NotificationDropdown';
@@ -31,10 +24,8 @@ import { NotificationDropdown } from './common/NotificationDropdown';
 
 interface NavbarProps {
   currentUser: UserAccount;
-  availableUsers: UserAccount[];
   appMode: AppMode;
   onSwitchMode: (mode: AppMode) => void;
-  onSwitchUser: (userId: string) => void;
   onLogout?: () => void;
   isMaskedPHI: boolean;
   onToggleMaskPHI: () => void;
@@ -46,16 +37,13 @@ interface NavbarProps {
   dataBayi?: DataBayi[];
   passwordResetRequests?: PasswordResetRequest[];
   onSelectTab?: (tab: ActiveTab) => void;
-  onReloadData?: () => Promise<void> | void;
   onOpenAccountInfo?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   currentUser,
-  availableUsers,
   appMode,
   onSwitchMode,
-  onSwitchUser,
   onLogout,
   isMaskedPHI,
   onToggleMaskPHI,
@@ -68,9 +56,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   dataBayi = [],
   passwordResetRequests = [],
   onSelectTab = () => {},
-  onReloadData,
 }) => {
-  const [showUserDropdown, setShowUserDropdown] = useState(false);
 
   const getRoleBadge = (role: UserRole) => {
     switch (role) {
@@ -183,7 +169,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               isMaskedPHI={isMaskedPHI}
               onSelectTab={onSelectTab}
               onSwitchMode={onSwitchMode}
-              onReloadData={onReloadData}
             />
 
             <div

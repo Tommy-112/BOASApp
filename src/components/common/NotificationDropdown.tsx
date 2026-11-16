@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { authFetch as fetch } from '../../utils/authFetch';
 import { 
   Bell, 
   Calendar, 
@@ -7,15 +6,10 @@ import {
   CheckCircle2, 
   X, 
   ChevronRight, 
-  AlertTriangle,
   RotateCcw,
   Baby,
   CalendarClock,
-  RefreshCw,
-  Sparkles,
-  KeyRound,
-  Trash2,
-  Database
+  KeyRound
 } from 'lucide-react';
 import { 
   PenjadwalanKlien, 
@@ -56,7 +50,6 @@ interface NotificationDropdownProps {
   isMaskedPHI: boolean;
   onSelectTab: (tab: ActiveTab) => void;
   onSwitchMode?: (mode: AppMode) => void;
-  onReloadData?: () => Promise<void> | void;
 }
 
 export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
@@ -70,12 +63,9 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   isMaskedPHI,
   onSelectTab,
   onSwitchMode,
-  onReloadData,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [activeFilter, setActiveFilter] = useState<string>('all');
-  const [isResettingData, setIsResettingData] = useState(false);
-  const [resetMessage, setResetMessage] = useState<string | null>(null);
 
   const [readIds, setReadIds] = useState<string[]>(() => {
     try {
@@ -444,58 +434,6 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
     setIsOpen(false);
   };
 
-  // Clear Dummy Data from System
-  const handleClearDummyData = async () => {
-    try {
-      setIsResettingData(true);
-      setResetMessage(null);
-      const res = await fetch('/api/system/clear-dummy-data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const json = await res.json();
-      if (json.success) {
-        handleResetReadStatus();
-        if (onReloadData) {
-          await onReloadData();
-        }
-        setResetMessage('Seluruh data dummy berhasil dihapus!');
-        setTimeout(() => setResetMessage(null), 3000);
-      }
-    } catch (e) {
-      setResetMessage('Gagal menghapus data dummy.');
-      setTimeout(() => setResetMessage(null), 3000);
-    } finally {
-      setIsResettingData(false);
-    }
-  };
-
-  // Seed / Generate Dummy Data for Testing
-  const handleSeedDummyData = async () => {
-    try {
-      setIsResettingData(true);
-      setResetMessage(null);
-      const res = await fetch('/api/system/seed-dummy-data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const json = await res.json();
-      if (json.success) {
-        handleResetReadStatus();
-        if (onReloadData) {
-          await onReloadData();
-        }
-        setResetMessage('Data dummy berhasil dimuat (Siti Rahmawati 6 hari kerja)!');
-        setTimeout(() => setResetMessage(null), 4000);
-      }
-    } catch (e) {
-      setResetMessage('Gagal memuat data dummy.');
-      setTimeout(() => setResetMessage(null), 3000);
-    } finally {
-      setIsResettingData(false);
-    }
-  };
-
   return (
     <div className="relative" ref={dropdownRef}>
       {/* Bell Button */}
@@ -570,14 +508,6 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
               </button>
             </div>
           </div>
-
-          {/* Mode Badge & Feedback Bar */}
-          {resetMessage && (
-            <div className="px-4 py-1.5 bg-emerald-50 border-b border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center space-x-1.5 animate-in fade-in">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>{resetMessage}</span>
-            </div>
-          )}
 
           {/* Filter Tabs */}
           {appMode === 'RUTH' ? (
@@ -751,46 +681,20 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
             )}
           </div>
 
-          {/* Footer Actions: Reset Read Status, Generate Dummy Data & Clear Dummy Data */}
-          <div className="px-3.5 py-2.5 bg-gray-50 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center space-x-3">
-              <button
-                type="button"
-                onClick={handleSeedDummyData}
-                disabled={isResettingData}
-                className="text-[#3E0F8D] hover:text-[#28095E] font-bold flex items-center space-x-1.5 hover:underline disabled:opacity-50 cursor-pointer"
-                title="Muat data dummy pengujian (dengan Siti Rahmawati 6 hari kerja)"
-              >
-                <Database className="w-3.5 h-3.5 text-[#3E0F8D]" />
-                <span>{isResettingData ? 'Memproses...' : 'Muat Data Dummy Testing'}</span>
-              </button>
-
-              <span className="text-gray-300">|</span>
-
-              <button
-                type="button"
-                onClick={handleClearDummyData}
-                disabled={isResettingData}
-                className="text-rose-700 hover:text-rose-900 font-bold flex items-center space-x-1.5 hover:underline disabled:opacity-50 cursor-pointer"
-                title="Hapus seluruh data dummy pengujian dari sistem"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                <span>Hapus Data Dummy</span>
-              </button>
-            </div>
-
-            {readIds.length > 0 && (
+          {/* Footer Actions: Reset Read Status */}
+          {readIds.length > 0 && (
+            <div className="px-3.5 py-2.5 bg-gray-50 border-t border-gray-200 flex items-center justify-end text-xs">
               <button
                 type="button"
                 onClick={handleResetReadStatus}
-                className="text-[11px] text-gray-500 hover:text-[#3E0F8D] font-medium flex items-center space-x-1"
+                className="text-[11px] text-gray-500 hover:text-[#3E0F8D] font-medium flex items-center space-x-1 cursor-pointer"
                 title="Atur ulang status baca notifikasi"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Reset Status</span>
+                <span>Reset Status Baca</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </>
     )}

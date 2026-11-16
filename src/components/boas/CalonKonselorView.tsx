@@ -14,17 +14,15 @@ import {
   CheckCircle2, 
   X,
   AlertCircle,
-  DownloadCloud,
-  RefreshCw,
-  AlertTriangle,
-  ArrowRight,
-  Trash2
+  Trash2,
+  RefreshCw
 } from 'lucide-react';
 import { CalonKonselor } from '../../types';
 import { maskPHI, maskPhone, maskEmail } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
+import { GoogleFormIntegrationModal } from './GoogleFormIntegrationModal';
 
 interface CalonKonselorViewProps {
   data: CalonKonselor[];
@@ -56,17 +54,8 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isGFormModalOpen, setIsGFormModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<CalonKonselor | null>(null);
-  const [inputMethod, setInputMethod] = useState<'manual' | 'gform'>('manual');
-  
-  // Fetching state & notification (success / failure feedback)
-  const [isFetchingGForm, setIsFetchingGForm] = useState(false);
-  const [fetchNotification, setFetchNotification] = useState<{
-    type: 'success' | 'error';
-    title: string;
-    message: string;
-    data?: any;
-  } | null>(null);
 
   const [formData, setFormData] = useState({
     nama: '',
@@ -81,71 +70,8 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
     status_seleksi: 'Screening Dokumen' as CalonKonselor['status_seleksi'],
   });
 
-  /**
-   * =============================================================================
-   * GOOGLE FORMS INTEGRATION HOOK
-   * =============================================================================
-   * Fungsi di bawah ini memfasilitasi penarikan live data respon pelamar calon konselor
-   * dari Google Form / Google Sheets dan memberikan umpan balik notifikasi (berhasil / gagal).
-   * =============================================================================
-   */
-  const handleFetchGForm = async (simulateError: boolean = false) => {
-    setIsFetchingGForm(true);
-    setFetchNotification(null);
-
-    try {
-      const res = await fetch('/api/boas/calon-konselor/gform-fetch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ simulateError }),
-      });
-
-      const result = await res.json();
-
-      if (res.ok && result.success) {
-        setFetchNotification({
-          type: 'success',
-          title: 'Berhasil Menarik Data Calon Konselor dari Google Form!',
-          message: result.message || '1 berkas formulir rekrutmen calon konselor berhasil disinkronkan ke database BOAS.',
-          data: result.calon,
-        });
-
-        if (result.calon) {
-          await onAdd({
-            nama: result.calon.nama,
-            kelamin: result.calon.kelamin,
-            tempat_tgl_lahir: result.calon.tempat_tgl_lahir,
-            no_wa: result.calon.no_wa,
-            email: result.calon.email,
-            alamat: result.calon.alamat,
-            posisi: result.calon.posisi,
-            pengalaman: result.calon.pengalaman,
-            file_cv_komitmen_bulan: result.calon.file_cv_komitmen_bulan,
-            status_seleksi: result.calon.status_seleksi,
-          });
-        }
-      } else {
-        setFetchNotification({
-          type: 'error',
-          title: 'Gagal Menarik Data dari Google Form',
-          message: result.error || 'Server Google Form tidak merespons. Pastikan endpoint webhook rekrutmen atau izin Google Sheets aktif.',
-        });
-      }
-    } catch (err: any) {
-      setFetchNotification({
-        type: 'error',
-        title: 'Gagal Menarik Data dari Google Form',
-        message: 'Koneksi jaringan terputus atau URL Google Form tidak dapat dijangkau (Network Error).',
-      });
-    } finally {
-      setIsFetchingGForm(false);
-    }
-  };
-
   const openAddModal = () => {
     setEditingItem(null);
-    setInputMethod('manual');
-    setFetchNotification(null);
     setFormData({
       nama: '',
       kelamin: 'P',
@@ -163,8 +89,6 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
 
   const openEditModal = (item: CalonKonselor) => {
     setEditingItem(item);
-    setInputMethod('manual');
-    setFetchNotification(null);
     setFormData({
       nama: item.nama,
       kelamin: item.kelamin,
@@ -261,16 +185,26 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-3 w-full sm:w-auto">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
             {canEdit && (
-              <button
-                id="btn-add-calon-konselor"
-                onClick={openAddModal}
-                className="flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all w-full sm:w-auto cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4 text-[#E4DA72]" />
-                <span>Input Data Calon Konselor</span>
-              </button>
+              <>
+                <button
+                  id="btn-sync-gform-calon"
+                  onClick={() => setIsGFormModalOpen(true)}
+                  className="flex items-center justify-center space-x-2 bg-[#E4DA72] hover:bg-[#d8ce60] text-[#3E0F8D] px-4 py-2.5 rounded-xl text-sm font-extrabold shadow-sm transition-all w-full sm:w-auto cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Tarik Data GForm</span>
+                </button>
+                <button
+                  id="btn-add-calon-konselor"
+                  onClick={openAddModal}
+                  className="flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#28095E] text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-all w-full sm:w-auto cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4 text-[#E4DA72]" />
+                  <span>Input Data Calon Konselor</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -446,35 +380,31 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
               </button>
             </div>
 
-            {!editingItem && (
-              <div className="p-4 bg-purple-50/90 border-b border-purple-200">
-                <label className="block text-xs font-black text-[#3E0F8D] uppercase tracking-wider mb-1.5">
-                  Pilih Metode Input Calon Konselor:
-                </label>
-                <select
-                  id="select-calon-input-method"
-                  value={inputMethod}
-                  onChange={(e) => {
-                    const val = e.target.value as 'manual' | 'gform';
-                    setInputMethod(val);
-                    setFetchNotification(null);
-                  }}
-                  className="w-full px-3.5 py-2.5 bg-white border-2 border-purple-300 rounded-xl text-xs font-extrabold text-gray-800 shadow-xs focus:ring-2 focus:ring-[#9564DD] focus:outline-none cursor-pointer"
-                >
-                  <option value="manual">1. Input Manual (Tampilkan Formulir Calon Konselor)</option>
-                  <option value="gform">2. Fetch from GForm (Tarik Data dari Google Form)</option>
-                </select>
-                <p className="text-[11px] text-purple-700 mt-1.5 font-medium">
-                  {inputMethod === 'manual' 
-                    ? 'Mode aktif: Formulir input manual ditampilkan di bawah untuk pengisian data calon konselor baru.'
-                    : 'Mode aktif: Formulir manual disembunyikan. Menampilkan panel penarikan data Google Form pendaftaran calon konselor.'}
-                </p>
-              </div>
-            )}
-
             {/* MANUAL FORM INPUT UI */}
-            {(inputMethod === 'manual' || editingItem) && (
-              <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+            <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+              {!editingItem && (
+                <div className="p-3.5 bg-purple-50/70 rounded-xl border border-purple-200 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#3E0F8D] uppercase tracking-wide">
+                      Impor dari Google Form / Sheets?
+                    </p>
+                    <p className="text-[11px] text-purple-800 mt-0.5">
+                      Upload file CSV hasil Google Form atau hubungkan link Google Sheets Live CSV.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsModalOpen(false);
+                      setIsGFormModalOpen(true);
+                    }}
+                    className="shrink-0 flex items-center space-x-1.5 px-3 py-2 bg-[#E4DA72] hover:bg-[#d8ce60] text-[#3E0F8D] rounded-xl text-xs font-extrabold shadow-xs cursor-pointer transition-all"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Upload CSV / Link Sheets</span>
+                  </button>
+                </div>
+              )}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">Nama Lengkap & Gelar *</label>
                   <input
@@ -615,156 +545,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
                     {editingItem ? 'Simpan Perubahan' : 'Input ke Database BOAS'}
                   </button>
                 </div>
-              </form>
-            )}
-
-            {/* FETCH FROM GFORM UI WITH NOTIFICATION (SUCCESS / FAILURE) */}
-            {inputMethod === 'gform' && !editingItem && (
-              <div className="p-6 overflow-y-auto space-y-5">
-                <div className="bg-purple-50 border border-purple-200 rounded-2xl p-5">
-                  <div className="flex items-start space-x-3">
-                    <div className="p-2.5 bg-[#3E0F8D] text-white rounded-xl shadow-xs">
-                      <DownloadCloud className="w-6 h-6" />
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="text-sm font-extrabold text-[#3E0F8D]">
-                        Sinkronisasi Rekrutmen Google Form Konselor
-                      </h4>
-                      <p className="text-xs text-purple-900/80 mt-1 leading-relaxed">
-                        Tarik berkas pendaftaran calon konselor masuk terbaru secara otomatis dari Google Forms / Google Sheets ke database calon konselor BOAS.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                    <button
-                      type="button"
-                      id="btn-trigger-gform-calon-fetch"
-                      onClick={() => handleFetchGForm(false)}
-                      disabled={isFetchingGForm}
-                      className="flex-1 flex items-center justify-center space-x-2 px-4 py-2.5 bg-[#3E0F8D] hover:bg-[#28095E] disabled:bg-purple-400 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-                    >
-                      <RefreshCw className={`w-4 h-4 ${isFetchingGForm ? 'animate-spin' : ''}`} />
-                      <span>{isFetchingGForm ? 'Sedang Menarik Data...' : 'Tarik Data dari Google Form'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleFetchGForm(true)}
-                      disabled={isFetchingGForm}
-                      title="Uji coba menampilkan notifikasi kegagalan jika koneksi Google Form bermasalah"
-                      className="px-3 py-2.5 bg-white hover:bg-red-50 text-red-600 border border-red-200 rounded-xl text-xs font-semibold transition-all cursor-pointer"
-                    >
-                      Uji Notifikasi Gagal
-                    </button>
-                  </div>
-                </div>
-
-                {/* NOTIFICATION FEEDBACK DISPLAY */}
-                {isFetchingGForm && (
-                  <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl flex items-center space-x-3 animate-pulse">
-                    <RefreshCw className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-blue-900">Menghubungi Google Form API...</p>
-                      <p className="text-[11px] text-blue-700">
-                        Memproses sinkronisasi respon formulir calon konselor ke database.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* SUCCESS NOTIFICATION */}
-                {!isFetchingGForm && fetchNotification?.type === 'success' && (
-                  <div className="p-4 bg-emerald-50 border-2 border-emerald-300 rounded-2xl space-y-3">
-                    <div className="flex items-start space-x-2.5">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                      <div className="flex-1">
-                        <h5 className="text-xs font-black text-emerald-900 uppercase tracking-wide">
-                          {fetchNotification.title}
-                        </h5>
-                        <p className="text-xs text-emerald-800 mt-0.5">
-                          {fetchNotification.message}
-                        </p>
-                      </div>
-                    </div>
-
-                    {fetchNotification.data && (
-                      <div className="bg-white p-3.5 rounded-xl border border-emerald-200 space-y-1.5 text-xs text-gray-700">
-                        <div className="flex justify-between border-b border-gray-100 pb-1">
-                          <span className="font-semibold text-gray-500">Nama Calon:</span>
-                          <span className="font-extrabold text-[#3E0F8D]">{fetchNotification.data.nama}</span>
-                        </div>
-                        <div className="flex justify-between border-b border-gray-100 pb-1">
-                          <span className="font-semibold text-gray-500">Posisi:</span>
-                          <span className="font-bold text-gray-800">{fetchNotification.data.posisi}</span>
-                        </div>
-                        <div className="flex justify-between border-b border-gray-100 pb-1">
-                          <span className="font-semibold text-gray-500">Email:</span>
-                          <span className="font-mono text-gray-800">{fetchNotification.data.email}</span>
-                        </div>
-                        <div className="flex justify-between border-b border-gray-100 pb-1">
-                          <span className="font-semibold text-gray-500">Pengalaman:</span>
-                          <span className="text-gray-800">{fetchNotification.data.pengalaman}</span>
-                        </div>
-                        <div className="flex justify-between pt-1">
-                          <span className="font-semibold text-gray-500">Status Seleksi:</span>
-                          <span className="font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
-                            {fetchNotification.data.status_seleksi}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="flex justify-end pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsModalOpen(false)}
-                        className="flex items-center space-x-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer"
-                      >
-                        <span>Selesai & Lihat di Tabel Calon Konselor</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* ERROR NOTIFICATION */}
-                {!isFetchingGForm && fetchNotification?.type === 'error' && (
-                  <div className="p-4 bg-red-50 border-2 border-red-300 rounded-2xl space-y-2">
-                    <div className="flex items-start space-x-2.5">
-                      <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                      <div className="flex-1">
-                        <h5 className="text-xs font-black text-red-900 uppercase tracking-wide">
-                          {fetchNotification.title}
-                        </h5>
-                        <p className="text-xs text-red-700 mt-1 leading-relaxed font-medium">
-                          {fetchNotification.message}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="pt-2 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => handleFetchGForm(false)}
-                        className="px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition-all cursor-pointer"
-                      >
-                        Coba Tarik Ulang
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end pt-3 border-t border-gray-100">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 border border-gray-300 text-gray-700 rounded-xl text-sm font-semibold hover:bg-gray-50 cursor-pointer"
-                  >
-                    Tutup
-                  </button>
-                </div>
-              </div>
-            )}
+            </form>
           </div>
         </div>
       )}
@@ -808,6 +589,17 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
           isLoading={isDeletingPermanent}
         />
       )}
+
+      <GoogleFormIntegrationModal
+        isOpen={isGFormModalOpen}
+        onClose={() => setIsGFormModalOpen(false)}
+        mode="calon_konselor"
+        onImportCalonToDatabase={async (records) => {
+          for (const rec of records) {
+            await onAdd(rec);
+          }
+        }}
+      />
     </div>
   );
 };
