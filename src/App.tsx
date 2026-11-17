@@ -413,7 +413,7 @@ export default function App() {
         throw new Error(data.error || 'Gagal mengirim permintaan reset password.');
       }
       setForgotPasswordSuccessMessage(
-        data.message || 'Permintaan reset password telah berhasil dikirim ke Admin BOAS (Kak Grace, Kak Lael) dan Admin RUTH (Kak Conny, Kak Lael).'
+        data.message || 'Permintaan reset password telah berhasil dikirim ke Admin BOAS dan Admin RUTH.'
       );
       // reload requests so notifications update
       const reqRes = await authFetch('/api/auth/password-reset-requests');
@@ -1290,8 +1290,8 @@ export default function App() {
                   <div className="p-3 bg-purple-50 rounded-xl border border-purple-100 text-[11px] text-purple-900 text-left space-y-1">
                     <span className="font-bold block">Pemberitahuan telah masuk ke:</span>
                     <ul className="list-disc list-inside space-y-0.5 text-gray-700">
-                      <li>Admin BOAS (Kak Grace, Kak Lael)</li>
-                      <li>Admin RUTH (Kak Conny, Kak Lael)</li>
+                      <li>Admin BOAS</li>
+                      <li>Admin RUTH</li>
                     </ul>
                   </div>
                   <button
@@ -1309,7 +1309,7 @@ export default function App() {
                 <form onSubmit={handleForgotPasswordSubmit} className="py-4 space-y-3.5 text-xs text-left">
                   <p className="text-gray-600 leading-relaxed">
                     Masukkan username atau alamat email Anda. Sistem akan memicu notifikasi prioritas kepada 
-                    <strong> Admin BOAS (Kak Grace, Kak Lael)</strong> dan <strong>Admin RUTH (Kak Conny, Kak Lael)</strong> untuk memproses reset password akun Anda.
+                    <strong> Admin BOAS</strong> dan <strong>Admin RUTH</strong> untuk memproses reset password akun Anda.
                   </p>
 
                   <div>
@@ -1319,7 +1319,7 @@ export default function App() {
                     <input
                       type="text"
                       required
-                      placeholder="Contoh: KakGrace atau nama.anda@yayasan.org"
+                      placeholder="Contoh: username atau nama.anda@rumahruth.or.id"
                       value={forgotUsernameInput}
                       onChange={(e) => setForgotUsernameInput(e.target.value)}
                       className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-[#9564DD] focus:outline-none"

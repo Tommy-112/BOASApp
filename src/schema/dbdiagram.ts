@@ -339,6 +339,13 @@ CREATE TABLE IF NOT EXISTS client_external (
   catatan_jadwal TEXT DEFAULT '',
   jumlah_sesi INTEGER DEFAULT 0,
   
+  record_kind VARCHAR(30) DEFAULT 'penjadwalan',
+  tgl_masuk VARCHAR(50) DEFAULT '',
+  tipe_klien VARCHAR(50) DEFAULT '',
+  formulir_klien_id VARCHAR(100) DEFAULT '',
+  client_external_id VARCHAR(100) DEFAULT '',
+  raw_data JSONB DEFAULT '{}'::jsonb,
+  
   -- Auditing
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -362,6 +369,7 @@ CREATE TABLE IF NOT EXISTS folders_klien (
   pj_konselor VARCHAR(255) DEFAULT '',
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  raw_data JSONB DEFAULT '{}'::jsonb,
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -425,6 +433,7 @@ CREATE TABLE IF NOT EXISTS calon_counselor (
   file_cv_komitmen_bulan VARCHAR(255) DEFAULT '',
   status_seleksi VARCHAR(50) DEFAULT 'Pending',
   data_hash VARCHAR(128) DEFAULT '',
+  raw_data JSONB DEFAULT '{}'::jsonb,
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -454,6 +463,7 @@ CREATE TABLE IF NOT EXISTS counselor (
   status_aktif_bool BOOLEAN DEFAULT TRUE,
   asal_calon_id VARCHAR(100) REFERENCES calon_counselor(id) ON DELETE SET NULL,
   data_hash VARCHAR(128) DEFAULT '',
+  raw_data JSONB DEFAULT '{}'::jsonb,
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -500,6 +510,7 @@ CREATE TABLE IF NOT EXISTS client_external_counseling_history (
   catatan TEXT DEFAULT '',
   sesi_ke INTEGER DEFAULT 1,
   data_hash VARCHAR(128) DEFAULT '',
+  raw_data JSONB DEFAULT '{}'::jsonb,
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -526,6 +537,7 @@ CREATE TABLE IF NOT EXISTS ruth_baby (
   status VARCHAR(100) DEFAULT 'Tinggal Di Yayasan',
   catatan_medis TEXT DEFAULT '',
   data_hash VARCHAR(128) DEFAULT '',
+  raw_data JSONB DEFAULT '{}'::jsonb,
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -550,6 +562,7 @@ CREATE TABLE IF NOT EXISTS ruth_babysitter (
   email VARCHAR(255) DEFAULT '',
   no_wa VARCHAR(50) DEFAULT '',
   data_hash VARCHAR(128) DEFAULT '',
+  raw_data JSONB DEFAULT '{}'::jsonb,
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -580,6 +593,7 @@ CREATE TABLE IF NOT EXISTS ruth_jadwal (
   keahlian VARCHAR(100) DEFAULT '',
   catatan TEXT DEFAULT '',
   data_hash VARCHAR(128) DEFAULT '',
+  raw_data JSONB DEFAULT '{}'::jsonb,
   edited_by VARCHAR(100) REFERENCES account(id) ON DELETE SET NULL,
   edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -638,7 +652,8 @@ CREATE TABLE IF NOT EXISTS database_backups (
   encryption_algorithm VARCHAR(50) DEFAULT 'AES-256-GCM',
   sha256_checksum VARCHAR(128) NOT NULL,
   records_count INTEGER DEFAULT 0,
-  size_bytes BIGINT DEFAULT 0
+  size_bytes BIGINT DEFAULT 0,
+  package_data JSONB
 );
 
 CREATE TABLE IF NOT EXISTS arsip_records (
