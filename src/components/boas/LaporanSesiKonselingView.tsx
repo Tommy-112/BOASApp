@@ -488,36 +488,21 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
           </div>
 
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
-            {selectedFolder && isSessionFinished && (
-              <button
-                id="btn-header-export-logbook-pdf"
-                onClick={handleExportPdf}
-                disabled={isExportingPdf}
-                className="flex items-center justify-center space-x-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-sm transition-all border border-emerald-500 cursor-pointer animate-in zoom-in-95 w-full sm:w-auto"
-                title="Download Logbook Sesi Selesai sebagai PDF"
-              >
-                <FileDown className="w-4 h-4 text-[#E4DA72]" />
-                <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Download Logbook PDF'}</span>
-              </button>
-            )}
-
-            {canEdit && (
+            {canEdit && !selectedFolder && (
               <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                {!selectedFolder && (
-                  <button
-                    id="btn-add-folder-klien"
-                    onClick={() => {
-                      if (baseSchedules.length > 0) {
-                        handleClientSelectInFolder(baseSchedules[0].id);
-                      }
-                      setIsFolderModalOpen(true);
-                    }}
-                    className="flex items-center justify-center space-x-2 bg-purple-50 hover:bg-purple-100 text-[#3E0F8D] border border-purple-200 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer w-full sm:w-auto"
-                  >
-                    <FolderPlus className="w-4 h-4 text-[#3E0F8D]" />
-                    <span>Tambah Folder Klien</span>
-                  </button>
-                )}
+                <button
+                  id="btn-add-folder-klien"
+                  onClick={() => {
+                    if (baseSchedules.length > 0) {
+                      handleClientSelectInFolder(baseSchedules[0].id);
+                    }
+                    setIsFolderModalOpen(true);
+                  }}
+                  className="flex items-center justify-center space-x-2 bg-purple-50 hover:bg-purple-100 text-[#3E0F8D] border border-purple-200 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer w-full sm:w-auto"
+                >
+                  <FolderPlus className="w-4 h-4 text-[#3E0F8D]" />
+                  <span>Tambah Folder Klien</span>
+                </button>
                 <button
                   id="btn-add-sesi-log"
                   onClick={openAddLogModal}
@@ -750,19 +735,6 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {isSessionFinished && (
-                <button
-                  id="btn-export-logbook-pdf-top"
-                  onClick={handleExportPdf}
-                  disabled={isExportingPdf}
-                  className="inline-flex items-center space-x-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs border border-emerald-500 shrink-0 cursor-pointer animate-in zoom-in-95 transition-all"
-                  title="Download dan Export Logbook Resmi sebagai PDF"
-                >
-                  <FileDown className="w-4 h-4 text-[#E4DA72]" />
-                  <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Download Logbook PDF'}</span>
-                </button>
-              )}
-
               {canEdit && (
                 <button
                   onClick={openAddLogModal}

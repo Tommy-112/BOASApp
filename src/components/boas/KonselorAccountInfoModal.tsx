@@ -22,6 +22,7 @@ interface KonselorAccountInfoModalProps {
   isOpen: boolean;
   konselor: DaftarKonselor | null;
   currentUser: UserAccount;
+  linkedAccount?: UserAccount | null;
   canEdit: boolean;
   onClose: () => void;
   onSave: (id: string, data: Partial<DaftarKonselor>) => Promise<void>;
@@ -33,6 +34,7 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
   isOpen,
   konselor,
   currentUser,
+  linkedAccount,
   canEdit,
   onClose,
   onSave,
@@ -114,12 +116,19 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
 
   const handleConnectGoogle = async () => {
     setIsGcalLoading(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
     try {
-      await signInWithGoogleCalendar();
-      const user = getCurrentGoogleCalendarUser();
+      const result = await signInWithGoogleCalendar();
+      if (!result) {
+        setErrorMessage('Login Google dibatalkan karena jendela pop-up ditutup sebelum selesai.');
+        return;
+      }
+      const user = result.user || getCurrentGoogleCalendarUser();
       setGcalEmail(user?.email || (user ? 'Akun Google Terhubung' : null));
-    } catch (err) {
-      console.error('Google Calendar connect error:', err);
+      setSuccessMessage('Akun Google Calendar berhasil dihubungkan!');
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Gagal menghubungkan akun Google Calendar.');
     } finally {
       setIsGcalLoading(false);
     }
@@ -127,11 +136,12 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
 
   const handleDisconnectGoogle = async () => {
     setIsGcalLoading(true);
+    setErrorMessage(null);
     try {
       await signOutGoogleCalendar();
       setGcalEmail(null);
-    } catch (err) {
-      console.error('Google Calendar disconnect error:', err);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Gagal memutus koneksi Google Calendar.');
     } finally {
       setIsGcalLoading(false);
     }
@@ -425,12 +435,30 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
                   <p className="text-xs font-extrabold text-gray-700 flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5 text-[#3E0F8D]" /> Login Info
                   </p>
-                  <div className="text-xs text-gray-600 space-y-1">
-                    <div>
-                      <span className="text-gray-400 font-semibold block">Username</span>
-                      <span className="font-bold text-gray-800">{currentUser.username}</span>
-                    </div>
-                  </div>
+                  {(() => {
+                    const effectiveAccount =
+                      linkedAccount !== undefined
+                        ? linkedAccount
+                        : konselor.account_id && String(konselor.account_id) === String(currentUser.id)
+                        ? currentUser
+                        : null;
+                    return effectiveAccount ? (
+                      <div className="text-xs text-gray-600 space-y-1">
+                        <div>
+                          <span className="text-gray-400 font-semibold block">Username Terhubung</span>
+                          <span className="font-bold text-gray-800">@{effectiveAccount.username}</span>
+                        </div>
+                        <div>
+                          <span className="text-gray-400 font-semibold block">Peran Akun</span>
+                          <span className="font-semibold text-[#3E0F8D]">{effectiveAccount.role}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-amber-700 font-semibold">
+                        Belum terhubung dengan akun login.
+                      </p>
+                    );
+                  })()}
                   <p className="text-[10px] text-gray-400 leading-relaxed bg-gray-50 rounded-lg p-2 border border-gray-100">
                     Hubungi admin untuk mengubah username/password
                   </p>
@@ -447,6 +475,20 @@ export const KonselorAccountInfoModal: React.FC<KonselorAccountInfoModalProps> =
           {/* ─── TAB 2: Akun Terhubung ─── */}
           {activeTab === 'akun' && (
             <div className="p-6 space-y-4">
+              {errorMessage && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center space-x-2 text-rose-800 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span className="font-semibold">{errorMessage}</span>
+                </div>
+              )}
+
+              {successMessage && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center space-x-2 text-emerald-800 text-xs">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                  <span className="font-semibold">{successMessage}</span>
+                </div>
+              )}
+
               {/* Google Calendar Card */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
                 <div className="flex items-start gap-4">

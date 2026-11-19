@@ -391,7 +391,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           : selectedExportCategories.join(', ');
 
       if (exportFormat === 'pdf') {
-        exportArchivedItemsToPdf({
+        await exportArchivedItemsToPdf({
           items: exportCandidateItems,
           module,
           periodLabel: `${exportPeriodLabel} (${selectedCatsLabel})`,
@@ -1096,18 +1096,22 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   onChange={(e) => setExportFormat(e.target.value as 'pdf' | 'json')}
                   className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-[#9564DD] focus:outline-none cursor-pointer"
                 >
-                  <option value="pdf">Dokumen Resmi PDF (.pdf) — Dengan Area KOP Surat Kosong</option>
+                  <option value="pdf">Dokumen Resmi PDF (.pdf) — Dengan Kop Surat Resmi {module}</option>
                   <option value="json">Dataset Terstruktur JSON (.json) — Data Mentah Lengkap</option>
                 </select>
               </div>
 
               {exportFormat === 'pdf' && (
-                <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-[11px] text-amber-900 flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="p-3 bg-purple-50/70 border border-purple-200 rounded-xl text-[11px] text-purple-950 flex items-start space-x-2">
+                  <ShieldCheck className="w-4 h-4 text-[#3E0F8D] shrink-0 mt-0.5" />
                   <div className="leading-snug">
-                    <strong className="font-bold">Area KOP Surat Kosong:</strong>
-                    <p className="mt-0.5 text-amber-800">
-                      Bagian atas PDF sengaja dikosongkan untuk pencetakan resmi pada kertas berkop surat yayasan.
+                    <strong className="font-bold">Kop Surat Resmi Yayasan ({module}):</strong>
+                    <p className="mt-0.5 text-purple-900/80">
+                      Bagian atas PDF otomatis menyertakan kop surat resmi{' '}
+                      {module === 'RUTH'
+                        ? 'Yayasan Rumah Tumbuh Harapan Bandung'
+                        : 'BOAS Peduli Generasi'}
+                      .
                     </p>
                   </div>
                 </div>

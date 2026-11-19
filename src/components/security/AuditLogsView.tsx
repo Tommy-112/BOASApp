@@ -29,13 +29,14 @@ import {
   ChevronRight,
   FileDown
 } from 'lucide-react';
-import { AuditLog, UserAccount } from '../../types';
+import { AppMode, AuditLog, UserAccount } from '../../types';
 import { exportAuditLogsToPdf } from '../../utils/auditPdfExport';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface AuditLogsViewProps {
   logs: AuditLog[];
   currentUser?: UserAccount;
+  appMode?: AppMode;
   showToast?: (text: string, type?: 'success' | 'error') => void;
 }
 
@@ -61,7 +62,12 @@ function formatMonthLabel(ym: string): string {
   return `${monthName} ${year}`;
 }
 
-export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs, currentUser, showToast }) => {
+export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
+  logs,
+  currentUser,
+  appMode = 'BOAS',
+  showToast,
+}) => {
   // Folder Navigation State (null = folder grid view, or string ym like '2026-10')
   const [selectedFolderMonth, setSelectedFolderMonth] = useState<string | null>(null);
 
@@ -74,7 +80,12 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs, currentUser,
   // Export Modal states
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<'pdf' | 'json'>('pdf');
+  const [exportHeaderModule, setExportHeaderModule] = useState<AppMode>(appMode);
   const [rangeType, setRangeType] = useState<'monthly' | 'custom' | 'all'>('monthly');
+
+  React.useEffect(() => {
+    setExportHeaderModule(appMode);
+  }, [appMode]);
 
   // Current year-month as default (e.g. '2026-10')
   const currentYM = new Date().toISOString().slice(0, 7);
@@ -337,9 +348,9 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs, currentUser,
     setIsExporting(true);
     try {
       if (exportFormat === 'pdf') {
-        // PDF Export with Empty KOP Surat Area
-        exportAuditLogsToPdf({
+        await exportAuditLogsToPdf({
           logs: exportCandidateLogs,
+          module: exportHeaderModule,
           title: 'LAPORAN RESMI AUDIT TRAIL & LOG KEAMANAN SISTEM',
           periodLabel: exportPeriodLabel,
           downloadedBy: currentUser?.name || 'Administrator',
@@ -781,25 +792,46 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs, currentUser,
                   onChange={(e) => setExportFormat(e.target.value as 'pdf' | 'json')}
                   className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-[#9564DD] focus:outline-none cursor-pointer"
                 >
-                  <option value="pdf">Dokumen Resmi PDF (.pdf) — Dengan Area KOP Surat Kosong</option>
+                  <option value="pdf">Dokumen Resmi PDF (.pdf) — Dengan Kop Surat Resmi Yayasan</option>
                   <option value="json">Dataset Terstruktur JSON (.json) — Data Mentah Lengkap</option>
                 </select>
                 <p className="text-[11px] text-gray-500 mt-1">
-                  {exportFormat === 'pdf' 
-                    ? 'Laporan tabel resmi (A4 Landscape) siap cetak dengan area KOP surat yang dikosongkan.' 
+                  {exportFormat === 'pdf'
+                    ? `Laporan tabel resmi (A4 Landscape) siap cetak dengan kop surat resmi ${exportHeaderModule === 'RUTH' ? 'Yayasan Rumah Tumbuh Harapan Bandung' : 'BOAS Peduli Generasi'}.`
                     : 'File data mentah JSON lengkap dengan metadata untuk arsip teknis.'}
                 </p>
               </div>
 
-              {/* Informational callout for PDF Empty KOP Surat */}
+              {/* Official foundation letterhead selector & info */}
               {exportFormat === 'pdf' && (
-                <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-[11px] text-amber-900 flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <div className="leading-snug">
-                    <strong className="font-bold">Area KOP Surat Kosong (Blank Space):</strong>
-                    <p className="mt-0.5 text-amber-800">
-                      Bagian atas dokumen PDF sengaja dikosongkan untuk pencetakan langsung pada kertas KOP surat resmi yayasan.
-                    </p>
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1.5">
+                      Kop Surat Resmi Yayasan (Header PDF) *
+                    </label>
+                    <select
+                      id="export-header-module-select"
+                      value={exportHeaderModule}
+                      onChange={(e) => setExportHeaderModule(e.target.value as AppMode)}
+                      className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-[#9564DD] focus:outline-none cursor-pointer"
+                    >
+                      <option value="BOAS">BOAS — BOAS Peduli Generasi</option>
+                      <option value="RUTH">RUTH — Yayasan Rumah Tumbuh Harapan Bandung</option>
+                    </select>
+                  </div>
+
+                  <div className="p-3 bg-purple-50/70 border border-purple-200 rounded-xl text-[11px] text-purple-950 flex items-start space-x-2">
+                    <ShieldCheck className="w-4 h-4 text-[#3E0F8D] shrink-0 mt-0.5" />
+                    <div className="leading-snug">
+                      <strong className="font-bold">Kop Surat Resmi Terintegrasi ({exportHeaderModule}):</strong>
+                      <p className="mt-0.5 text-purple-900/80">
+                        Bagian atas PDF otomatis menggunakan kop surat resmi{' '}
+                        {exportHeaderModule === 'RUTH'
+                          ? 'Yayasan Rumah Tumbuh Harapan Bandung'
+                          : 'BOAS Peduli Generasi'}
+                        .
+                      </p>
+                    </div>
                   </div>
                 </div>
               )}

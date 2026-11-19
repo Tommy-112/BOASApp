@@ -15,24 +15,31 @@ import {
   X,
   AlertCircle,
   Trash2,
-  RefreshCw
+  RefreshCw,
+  Link2
 } from 'lucide-react';
-import { CalonKonselor } from '../../types';
+import { CalonKonselor, DaftarKonselor, UserAccount } from '../../types';
 import { maskPHI, maskPhone, maskEmail } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 import { GoogleFormIntegrationModal } from './GoogleFormIntegrationModal';
+import { CreateLinkedAccountModal, CreateLinkedAccountPayload, LinkedAccountTarget } from './CreateLinkedAccountModal';
 
 interface CalonKonselorViewProps {
   data: CalonKonselor[];
-  onAdd: (item: Omit<CalonKonselor, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
-  onEdit: (id: string, item: Partial<CalonKonselor>) => Promise<void>;
+  onAdd: (item: Omit<CalonKonselor, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<{ calon?: CalonKonselor; konselor?: DaftarKonselor | null } | void>;
+  onEdit: (id: string, item: Partial<CalonKonselor>) => Promise<{ calon?: CalonKonselor; konselor?: DaftarKonselor | null } | void>;
   onDelete: (id: string, reason?: string) => Promise<void>;
   onPermanentDelete?: (id: string, reason?: string) => Promise<void>;
   isMaskedPHI: boolean;
   canEdit: boolean;
   canDelete?: boolean;
+  daftarKonselor?: DaftarKonselor[];
+  availableUsers?: UserAccount[];
+  canCreateAccount?: boolean;
+  isHeadAdmin?: boolean;
+  onCreateLinkedAccount?: (payload: CreateLinkedAccountPayload) => Promise<void>;
 }
 
 export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
@@ -44,6 +51,11 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
   isMaskedPHI,
   canEdit,
   canDelete = false,
+  daftarKonselor = [],
+  availableUsers = [],
+  canCreateAccount = false,
+  isHeadAdmin = false,
+  onCreateLinkedAccount,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
@@ -56,6 +68,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isGFormModalOpen, setIsGFormModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<CalonKonselor | null>(null);
+  const [accountTarget, setAccountTarget] = useState<LinkedAccountTarget | null>(null);
 
   const [formData, setFormData] = useState({
     nama: '',
@@ -104,16 +117,55 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
     setIsModalOpen(true);
   };
 
+  const findLinkedCounselorAndAccount = (calon: CalonKonselor) => {
+    const counselor = daftarKonselor.find(
+      (k) =>
+        k.asal_calon_id === calon.id ||
+        (k.nama && calon.nama && k.nama.trim().toLowerCase() === calon.nama.trim().toLowerCase())
+    );
+    const account = counselor?.account_id
+      ? availableUsers.find((u) => String(u.id) === String(counselor.account_id)) || null
+      : null;
+    return { counselor, account };
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.nama.trim()) return;
 
-    if (editingItem) {
-      await onEdit(editingItem.id, formData);
-    } else {
-      await onAdd(formData);
-    }
+    const wasAlreadyAccepted = editingItem?.status_seleksi === 'Lolos Seleksi';
+    const result = editingItem
+      ? await onEdit(editingItem.id, formData)
+      : await onAdd(formData);
     setIsModalOpen(false);
+
+    if (
+      formData.status_seleksi === 'Lolos Seleksi' &&
+      !wasAlreadyAccepted &&
+      canCreateAccount &&
+      onCreateLinkedAccount
+    ) {
+      const savedCalon = (result && 'calon' in result && result.calon) ? result.calon : editingItem;
+      const savedKonselor = (result && 'konselor' in result) ? result.konselor : undefined;
+      const alreadyHasAccount = Boolean(
+        savedKonselor?.account_id &&
+        availableUsers.some((u) => String(u.id) === String(savedKonselor.account_id))
+      );
+      if (!alreadyHasAccount) {
+        setAccountTarget({
+          asal_calon_id: savedCalon?.id,
+          konselor_id: savedKonselor?.id,
+          nama: formData.nama,
+          email: formData.email,
+          no_wa: formData.no_wa,
+          kelamin: formData.kelamin,
+          tempat_tgl_lahir: formData.tempat_tgl_lahir,
+          alamat: formData.alamat,
+          posisi: formData.posisi,
+          pengalaman: formData.pengalaman,
+        });
+      }
+    }
   };
 
   const filteredData = React.useMemo(() => {
@@ -347,8 +399,47 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
             </div>
 
             {/* Card Footer */}
-            <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
+            <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between gap-2 text-[11px]">
               <span className="text-gray-400 text-[10px]">ID: {c.id}</span>
+              {c.status_seleksi === 'Lolos Seleksi' && (() => {
+                const { counselor, account } = findLinkedCounselorAndAccount(c);
+                if (account) {
+                  return (
+                    <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 inline-flex items-center space-x-1">
+                      <Link2 className="w-3 h-3" />
+                      <span>Akun: @{account.username}</span>
+                    </span>
+                  );
+                }
+                if (canCreateAccount && onCreateLinkedAccount) {
+                  return (
+                    <button
+                      type="button"
+                      id={`calon-create-account-${c.id}`}
+                      onClick={() =>
+                        setAccountTarget({
+                          asal_calon_id: c.id,
+                          konselor_id: counselor?.id,
+                          nama: c.nama,
+                          email: c.email,
+                          no_wa: c.no_wa,
+                          kelamin: c.kelamin,
+                          tempat_tgl_lahir: c.tempat_tgl_lahir,
+                          alamat: c.alamat,
+                          posisi: c.posisi,
+                          pengalaman: c.pengalaman,
+                          komitmen_bulan: c.komitmen_bulan,
+                        })
+                      }
+                      className="text-[11px] font-bold text-white bg-[#3E0F8D] hover:bg-[#28095E] px-2.5 py-1 rounded-lg inline-flex items-center space-x-1 cursor-pointer transition-colors"
+                    >
+                      <UserPlus className="w-3 h-3 text-[#E4DA72]" />
+                      <span>Buat Akun Konselor</span>
+                    </button>
+                  );
+                }
+                return null;
+              })()}
             </div>
           </div>
         ))}
@@ -600,6 +691,16 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
           }
         }}
       />
+
+      {onCreateLinkedAccount && (
+        <CreateLinkedAccountModal
+          isOpen={accountTarget !== null}
+          target={accountTarget}
+          isHeadAdmin={isHeadAdmin}
+          onClose={() => setAccountTarget(null)}
+          onSubmit={onCreateLinkedAccount}
+        />
+      )}
     </div>
   );
 };

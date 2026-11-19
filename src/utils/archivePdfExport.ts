@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import { ArchivedItem, AppMode } from '../types';
+import { drawOfficialLetterhead, getInstitutionName, loadHeaderImage } from './pdfHeader';
 
 export interface ArchivePdfExportOptions {
   items: ArchivedItem[];
@@ -9,13 +10,16 @@ export interface ArchivePdfExportOptions {
   downloadedRole?: string;
 }
 
-export function exportArchivedItemsToPdf({
+export async function exportArchivedItemsToPdf({
   items,
   module,
   periodLabel,
   downloadedBy = 'Administrator',
   downloadedRole = 'Head Admin',
-}: ArchivePdfExportOptions): void {
+}: ArchivePdfExportOptions): Promise<void> {
+  const headerImg = await loadHeaderImage(module);
+  const institutionName = getInstitutionName(module);
+
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -31,43 +35,22 @@ export function exportArchivedItemsToPdf({
     (a, b) => new Date(b.archived_at || 0).getTime() - new Date(a.archived_at || 0).getTime()
   );
 
-  let currentY = margin;
+  let currentY = 8;
 
-  const drawEmptyKopSuratArea = (isFirstPage: boolean) => {
+  const drawKopSuratHeader = (isFirstPage: boolean) => {
     if (isFirstPage) {
-      const kopHeight = 28;
-      doc.setDrawColor(210, 215, 225);
-      doc.setLineDashPattern([2, 2], 0);
-      doc.setLineWidth(0.3);
-      doc.roundedRect(margin, currentY, contentWidth, kopHeight, 2, 2, 'S');
-
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(8);
-      doc.setTextColor(160, 165, 180);
-      doc.text(
-        '[ AREA KOP SURAT RESMI YAYASAN • DIKOSONGKAN UNTUK SURAT RESMI / PRE-PRINTED LETTERHEAD ]',
-        pageWidth / 2,
-        currentY + kopHeight / 2 + 2.5,
-        { align: 'center' }
-      );
-
-      doc.setLineDashPattern([], 0);
-      currentY += kopHeight + 4;
-
-      doc.setDrawColor(62, 15, 141);
-      doc.setLineWidth(0.8);
-      doc.line(margin, currentY, pageWidth - margin, currentY);
-
-      doc.setDrawColor(195, 154, 38);
-      doc.setLineWidth(0.3);
-      doc.line(margin, currentY + 1.2, pageWidth - margin, currentY + 1.2);
-
-      currentY += 6;
+      currentY = drawOfficialLetterhead(doc, headerImg, {
+        module,
+        margin,
+        contentWidth,
+        startY: currentY,
+        maxHeight: 48,
+      });
     } else {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
       doc.setTextColor(62, 15, 141);
-      doc.text(`SISTEM INFORMASI TERPADU BOAS & RUTH • ARSIP AUDIT ${module}`, margin, currentY + 3);
+      doc.text(`${institutionName.toUpperCase()} • ARSIP AUDIT ${module}`, margin, currentY + 3);
 
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(120, 120, 120);
@@ -81,7 +64,7 @@ export function exportArchivedItemsToPdf({
     }
   };
 
-  drawEmptyKopSuratArea(true);
+  drawKopSuratHeader(true);
 
   // Title & Metadata
   doc.setFont('helvetica', 'bold');
@@ -190,7 +173,7 @@ export function exportArchivedItemsToPdf({
       if (currentY + rowHeight > pageHeight - margin - 10) {
         doc.addPage();
         currentY = margin;
-        drawEmptyKopSuratArea(false);
+        drawKopSuratHeader(false);
         drawTableHeader();
       }
 
@@ -254,7 +237,7 @@ export function exportArchivedItemsToPdf({
     doc.setFontSize(7);
     doc.setTextColor(150, 150, 150);
     doc.text(
-      `Laporan Resmi Inventarisasi Arsip • Sistem Informasi Terpadu Yayasan BOAS & RUTH • Halaman ${i} dari ${totalPages}`,
+      `Laporan Resmi Inventarisasi Arsip • ${institutionName} • Halaman ${i} dari ${totalPages}`,
       pageWidth / 2,
       pageHeight - 7,
       { align: 'center' }

@@ -389,3 +389,143 @@ export function computeCaregiverWeeklyWorkDays(
     validationReason,
   };
 }
+
+export const RUTH_SCHEDULE_RETENTION_MONTHS = 1;
+export const RUTH_RETENTION_WARNING_DAYS = 7;
+
+function formatLocalDateISO(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseISODateLocal(dateStr: string): Date | null {
+  const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Adds or subtracts calendar months while clamping end-of-month overflow
+ * (e.g. 2026-03-31 minus 1 month -> 2026-02-28).
+ */
+export function addCalendarMonthsToDateStr(dateStr: string, months: number): string {
+  const base = parseISODateLocal(dateStr);
+  if (!base) return dateStr;
+  const targetDay = base.getDate();
+  const targetMonthIndex = base.getMonth() + months;
+  const result = new Date(base.getFullYear(), targetMonthIndex, 1);
+  const maxDayInTargetMonth = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+  result.setDate(Math.min(targetDay, maxDayInTargetMonth));
+  return formatLocalDateISO(result);
+}
+
+export function addDaysToDateStr(dateStr: string, days: number): string {
+  const base = parseISODateLocal(dateStr);
+  if (!base) return dateStr;
+  base.setDate(base.getDate() + days);
+  return formatLocalDateISO(base);
+}
+
+/**
+ * Computes the cutoff YYYY-MM-DD date string for RUTH schedule auto-deletion.
+ * Schedules with `tanggal <= cutoffDate` have been outdated for >= 1 month.
+ */
+export function getOneMonthCutoffDateStr(referenceDate: Date = new Date()): string {
+  return addCalendarMonthsToDateStr(formatLocalDateISO(referenceDate), -RUTH_SCHEDULE_RETENTION_MONTHS);
+}
+
+/**
+ * Returns the date YYYY-MM-DD when a schedule on `scheduleDateStr` becomes 1 month outdated
+ * and eligible for automatic database deletion.
+ */
+export function getRuthScheduleDeletionDateStr(scheduleDateStr: string): string {
+  return addCalendarMonthsToDateStr(scheduleDateStr, RUTH_SCHEDULE_RETENTION_MONTHS);
+}
+
+export interface ExpiringRuthWeekSummary {
+  weekStartStr: string;
+  weekEndStr: string;
+  earliestShiftDateStr: string;
+  latestShiftDateStr: string;
+  firstDeletionDateStr: string;
+  lastDeletionDateStr: string;
+  daysUntilDeletion: number;
+  expiringShiftsCount: number;
+  shifts: JadwalPengasuh[];
+}
+
+/**
+ * Identifies Monday-Sunday schedule weeks that have shifts scheduled for automatic deletion
+ * within the next `warningWindowDays` (default 7 days) so admins can download them beforehand.
+ */
+export function getExpiringRuthScheduleWeeks(
+  schedules: JadwalPengasuh[],
+  referenceDate: Date = new Date(),
+  warningWindowDays: number = RUTH_RETENTION_WARNING_DAYS
+): ExpiringRuthWeekSummary[] {
+  const todayStr = formatLocalDateISO(referenceDate);
+  const cutoffDateStr = getOneMonthCutoffDateStr(referenceDate);
+  const warningThresholdDateStr = addDaysToDateStr(cutoffDateStr, warningWindowDays);
+
+  const todayObj = parseISODateLocal(todayStr) || new Date();
+
+  const validSchedules = (schedules || []).filter(
+    (s) => Boolean(s?.tanggal) && /^\d{4}-\d{2}-\d{2}/.test(String(s.tanggal))
+  );
+
+  // Group all schedules into Monday-Sunday weeks
+  const weeksMap = new Map<string, { weekStartStr: string; weekEndStr: string; shifts: JadwalPengasuh[] }>();
+
+  for (const shift of validSchedules) {
+    const cleanDate = String(shift.tanggal).slice(0, 10);
+    const { mondayStr, sundayStr } = getMondaySundayWeek(cleanDate);
+    let bucket = weeksMap.get(mondayStr);
+    if (!bucket) {
+      bucket = { weekStartStr: mondayStr, weekEndStr: sundayStr, shifts: [] };
+      weeksMap.set(mondayStr, bucket);
+    }
+    bucket.shifts.push({ ...shift, tanggal: cleanDate });
+  }
+
+  const expiringWeeks: ExpiringRuthWeekSummary[] = [];
+
+  for (const bucket of weeksMap.values()) {
+    const expiringInWeek = bucket.shifts.filter((s) => s.tanggal <= warningThresholdDateStr);
+    if (expiringInWeek.length === 0) continue;
+
+    const sortedWeekShifts = [...bucket.shifts].sort((a, b) => {
+      const dateCmp = a.tanggal.localeCompare(b.tanggal);
+      if (dateCmp !== 0) return dateCmp;
+      const tA = a.shift_jam_manual || a.jam_shift || a.shift || '';
+      const tB = b.shift_jam_manual || b.jam_shift || b.shift || '';
+      return tA.localeCompare(tB);
+    });
+
+    const earliestShiftDateStr = sortedWeekShifts[0].tanggal;
+    const latestShiftDateStr = sortedWeekShifts[sortedWeekShifts.length - 1].tanggal;
+    const firstDeletionDateStr = getRuthScheduleDeletionDateStr(earliestShiftDateStr);
+    const lastDeletionDateStr = getRuthScheduleDeletionDateStr(latestShiftDateStr);
+
+    const deletionDateObj = parseISODateLocal(firstDeletionDateStr);
+    const diffDays = deletionDateObj
+      ? Math.max(0, Math.ceil((deletionDateObj.getTime() - todayObj.getTime()) / (1000 * 60 * 60 * 24)))
+      : 0;
+
+    expiringWeeks.push({
+      weekStartStr: bucket.weekStartStr,
+      weekEndStr: bucket.weekEndStr,
+      earliestShiftDateStr,
+      latestShiftDateStr,
+      firstDeletionDateStr,
+      lastDeletionDateStr,
+      daysUntilDeletion: diffDays,
+      expiringShiftsCount: expiringInWeek.length,
+      shifts: sortedWeekShifts,
+    });
+  }
+
+  return expiringWeeks.sort((a, b) => a.weekStartStr.localeCompare(b.weekStartStr));
+}

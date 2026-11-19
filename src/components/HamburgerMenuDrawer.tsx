@@ -116,8 +116,8 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
     { id: 'arsip-ruth' as ActiveTab, label: 'Arsip RUTH', icon: FolderArchive, desc: 'Berkas & Riwayat Terarsip' },
   ];
 
-  // Audit Trail dapat dilihat oleh Head Admin atau pengguna yang diberikan izin can_view_audit_trail
-  const canViewAuditTrail = isSuperAdmin || Boolean(currentUser.permissions?.can_view_audit_trail);
+  // Audit Trail eksklusif hanya untuk Head Admin
+  const canViewAuditTrail = isSuperAdmin;
 
   const securityModules = [
     { id: 'security-backup' as ActiveTab, label: 'Keamanan & Backup', icon: ShieldCheck, desc: 'Pengaturan Akun & Cadangan' },

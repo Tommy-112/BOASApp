@@ -193,7 +193,7 @@ export const KirimJadwalWAModal: React.FC<KirimJadwalWAModalProps> = ({
       `*Periode:* ${periodText}\n\n` +
       `*Rincian Jadwal:*\n\n` +
       `${breakdownText}\n\n` +
-      `*Total Shift:* ${totalShifts} hari dinas\n\n` +
+      `*Total Shift:* ${totalShifts} hari\n\n` +
       `Mohon konfirmasi jika ada penyesuaian, izin, atau pergantian shift kepada koordinator. Terima kasih atas dedikasi dan kasihnya dalam merawat adik-adik bayi.\n\n` +
       `---\n` +
       `_Pesan ini dibuat secara otomatis oleh Sistem Operasional Yayasan RUTH._`

@@ -1,30 +1,22 @@
 import jsPDF from 'jspdf';
-import { LaporanSesiKonseling, FolderKlien, PenjadwalanKlien } from '../types';
+import { AppMode, LaporanSesiKonseling, FolderKlien, PenjadwalanKlien } from '../types';
 import { formatDate } from './formatters';
+import { drawOfficialLetterhead, loadHeaderImage } from './pdfHeader';
 
 export interface LogbookPdfExportOptions {
   folder: FolderKlien;
   logs: LaporanSesiKonseling[];
   client?: PenjadwalanKlien;
+  module?: AppMode;
 }
 
-async function loadLogoImage(src: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'Anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
-  });
-}
-
-{/* Pembuatan PDF untuk logbook */}
 export async function exportLogbookToPdf({
   folder,
   logs,
   client,
+  module = 'BOAS',
 }: LogbookPdfExportOptions): Promise<void> {
-  const boasImgElement = await loadLogoImage('/assets/boas-logo.jpeg');
+  const headerImg = await loadHeaderImage(module);
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -43,7 +35,7 @@ export async function exportLogbookToPdf({
     return new Date(a.tanggal).getTime() - new Date(b.tanggal).getTime();
   });
 
-  let currentY = margin;
+  let currentY = 10;
 
   const checkPageBreak = (neededHeight: number) => {
     if (currentY + neededHeight > pageHeight - margin - 15) {
@@ -69,44 +61,15 @@ export async function exportLogbookToPdf({
   };
 
   // ==========================================
-  // KOP SURAT
+  // KOP SURAT RESMI YAYASAN
   // ==========================================
-  // Header Background Accent
-  doc.setFillColor(62, 15, 141); // #3E0F8D
-  doc.rect(margin, currentY, contentWidth, 24, 'F');
-
-  // Emblem box on left
-  doc.setFillColor(255, 255, 255);
-  doc.roundedRect(margin + 3, currentY + 3, 18, 18, 2, 2, 'F');
-  
-  if (boasImgElement) {
-    try {
-      doc.addImage(boasImgElement, 'JPEG', margin + 3.5, currentY + 3.5, 17, 17);
-    } catch {
-      doc.setDrawColor(195, 154, 38);
-      doc.setLineWidth(0.8);
-      doc.circle(margin + 12, currentY + 12, 6);
-      doc.line(margin + 12, currentY + 7, margin + 12, currentY + 17);
-    }
-  } else {
-    doc.setDrawColor(195, 154, 38);
-    doc.setLineWidth(0.8);
-    doc.circle(margin + 12, currentY + 12, 6);
-    doc.line(margin + 12, currentY + 7, margin + 12, currentY + 17);
-  }
-
-  // Institution title
-  doc.setTextColor(228, 218, 114); // #E4DA72
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('YAYASAN BOAS PEDULI GENERASI', margin + 25, currentY + 9);
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text('Konseling BOAS Peduli Generasi', margin + 25, currentY + 14);
-  
-  currentY += 30;
+  currentY = drawOfficialLetterhead(doc, headerImg, {
+    module,
+    margin,
+    contentWidth,
+    startY: currentY,
+    maxHeight: 54,
+  });
 
   // Document Title Banner
   doc.setFillColor(248, 245, 255);

@@ -196,12 +196,14 @@ export function verifyRecordHash(data: Record<string, unknown>): boolean {
 }
 
 /**
- * Encrypts a database snapshot using AES-256-GCM
+ * Encrypts a database snapshot using AES-256-GCM + WebCrypto-compatible PBKDF2-SHA256
  */
 export function encryptDatabaseSnapshot(payload: object, passphrase = BACKUP_PASSPHRASE) {
   const serialized = JSON.stringify(payload);
-  const iv = crypto.randomBytes(16);
-  const key = crypto.scryptSync(passphrase, SYSTEM_SALT, 32);
+  const iv = crypto.randomBytes(12);
+  const salt = crypto.randomBytes(16);
+  const iterations = 100000;
+  const key = crypto.pbkdf2Sync(passphrase, salt, iterations, 32, 'sha256');
 
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   let encrypted = cipher.update(serialized, 'utf8', 'hex');
@@ -212,6 +214,9 @@ export function encryptDatabaseSnapshot(payload: object, passphrase = BACKUP_PAS
 
   return {
     algorithm: 'AES-256-GCM',
+    kdf: 'pbkdf2-sha256',
+    iterations,
+    salt: salt.toString('hex'),
     checksum,
     iv: iv.toString('hex'),
     authTag,
@@ -220,11 +225,14 @@ export function encryptDatabaseSnapshot(payload: object, passphrase = BACKUP_PAS
 }
 
 /**
- * Decrypts an encrypted database snapshot
+ * Decrypts an encrypted database snapshot (supports both PBKDF2-SHA256 and legacy scrypt backups)
  */
 export function decryptDatabaseSnapshot(
   backupPackage: {
     algorithm: string;
+    kdf?: string;
+    iterations?: number;
+    salt?: string;
     checksum: string;
     iv: string;
     authTag: string;
@@ -234,7 +242,16 @@ export function decryptDatabaseSnapshot(
 ) {
   const iv = Buffer.from(backupPackage.iv, 'hex');
   const authTag = Buffer.from(backupPackage.authTag, 'hex');
-  const key = crypto.scryptSync(passphrase, SYSTEM_SALT, 32);
+  const key =
+    backupPackage.kdf === 'pbkdf2-sha256' && backupPackage.salt
+      ? crypto.pbkdf2Sync(
+          passphrase,
+          Buffer.from(backupPackage.salt, 'hex'),
+          backupPackage.iterations || 100000,
+          32,
+          'sha256'
+        )
+      : crypto.scryptSync(passphrase, SYSTEM_SALT, 32);
 
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(authTag);

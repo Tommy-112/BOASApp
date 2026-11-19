@@ -9,7 +9,8 @@ import {
   RotateCcw,
   Baby,
   CalendarClock,
-  KeyRound
+  KeyRound,
+  AlertTriangle
 } from 'lucide-react';
 import { 
   PenjadwalanKlien, 
@@ -22,10 +23,11 @@ import {
   UserAccount
 } from '../../types';
 import { formatDate, maskPHI } from '../../utils/formatters';
+import { getExpiringRuthScheduleWeeks } from '../../utils/shiftCoverage';
 
 export interface AppNotification {
   id: string;
-  type: 'pending_appointment' | 'unscheduled_client' | 'shift_alert' | 'unscheduled_baby' | 'password_reset';
+  type: 'pending_appointment' | 'unscheduled_client' | 'shift_alert' | 'unscheduled_baby' | 'password_reset' | 'schedule_retention';
   title: string;
   message: string;
   timestamp: string;
@@ -248,30 +250,39 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
       }
     });
 
-    // Password Reset Requests for BOAS
-    (passwordResetRequests || [])
-      .filter((r) => r.status === 'Menunggu Reset' && (r.mode === 'BOAS' || r.mode === 'ALL'))
-      .forEach((r) => {
-        list.push({
-          id: `pwd-reset-${r.id}`,
-          type: 'password_reset',
-          title: `Permintaan Reset Password: @${r.username}`,
-          message: `Pengguna @${r.username} meminta reset kata sandi akun (${r.mode}). Catatan: "${r.catatan || 'Lupa kata sandi'}". Klik untuk menyetel kata sandi baru di tab Keamanan.`,
-          timestamp: r.created_at || now.toISOString(),
-          dateStr: formatDate(r.created_at),
-          targetTab: 'security-backup',
-          badgeLabel: 'Reset Password',
-          badgeColor: 'bg-rose-100 text-rose-800 border-rose-300 font-bold',
-          priority: 'high',
+    // Password Reset Requests for BOAS (Head Admin & Admin BOAS only; Admin/Head Admin resets -> Head Admin only)
+    const isHeadAdmin = currentUser?.role === 'admin';
+    const isBoasAdminOrCanReset =
+      isHeadAdmin || currentUser?.role === 'counselor_boas' || Boolean(currentUser?.permissions?.can_reset_password);
+    if (isBoasAdminOrCanReset) {
+      (passwordResetRequests || [])
+        .filter((r) => {
+          if (r.status !== 'Menunggu Reset') return false;
+          if (r.mode === 'BOAS') return true;
+          return isHeadAdmin && (r.mode === 'HEAD_ADMIN' || r.mode === 'ALL' || !r.mode);
+        })
+        .forEach((r) => {
+          list.push({
+            id: `pwd-reset-${r.id}`,
+            type: 'password_reset',
+            title: `Permintaan Reset Password: @${r.username}`,
+            message: `Pengguna @${r.username} meminta reset kata sandi akun (${r.mode === 'HEAD_ADMIN' ? 'Head Admin' : r.mode}). Catatan: "${r.catatan || 'Lupa kata sandi'}". Klik untuk menyetel kata sandi baru di tab Keamanan.`,
+            timestamp: r.created_at || now.toISOString(),
+            dateStr: formatDate(r.created_at),
+            targetTab: 'security-backup',
+            badgeLabel: 'Reset Password',
+            badgeColor: 'bg-rose-100 text-rose-800 border-rose-300 font-bold',
+            priority: 'high',
+          });
         });
-      });
+    }
 
     return list.sort((a, b) => {
       if (a.priority === 'high' && b.priority !== 'high') return -1;
       if (b.priority === 'high' && a.priority !== 'high') return 1;
       return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
     });
-  }, [penjadwalanKlien, formulirKlien, passwordResetRequests, isMaskedPHI]);
+  }, [penjadwalanKlien, formulirKlien, passwordResetRequests, isMaskedPHI, currentUser]);
 
   // 2. Compute RUTH Notifications ("Semua and Jadwal Bayi Belum Terjadwal")
   const ruthNotifications = useMemo(() => {
@@ -351,30 +362,65 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
         });
       });
 
-    // Password Reset Requests for RUTH
-    (passwordResetRequests || [])
-      .filter((r) => r.status === 'Menunggu Reset' && (r.mode === 'RUTH' || r.mode === 'ALL'))
-      .forEach((r) => {
-        list.push({
-          id: `pwd-reset-${r.id}`,
-          type: 'password_reset',
-          title: `Permintaan Reset Password: @${r.username}`,
-          message: `Pengguna @${r.username} meminta reset kata sandi akun (${r.mode}). Catatan: "${r.catatan || 'Lupa kata sandi'}". Klik untuk menyetel kata sandi baru di tab Keamanan.`,
-          timestamp: r.created_at || now.toISOString(),
-          dateStr: formatDate(r.created_at),
-          targetTab: 'security-backup',
-          badgeLabel: 'Reset Password',
-          badgeColor: 'bg-rose-100 text-rose-800 border-rose-300 font-bold',
-          priority: 'high',
-        });
+    // 2c. Weekly Schedule Auto-Delete Retention Reminders (1-month retention)
+    const expiringWeeks = getExpiringRuthScheduleWeeks(jadwalPengasuh || [], now);
+    expiringWeeks.forEach((week) => {
+      const countdownLabel =
+        week.daysUntilDeletion === 0
+          ? 'Hapus Hari Ini'
+          : `Hapus ${week.daysUntilDeletion} Hari Lagi`;
+      list.push({
+        id: `ruth-retention-${week.weekStartStr}`,
+        type: 'schedule_retention',
+        title: `Jadwal Minggu Segera Dihapus: ${formatDate(week.weekStartStr)} - ${formatDate(week.weekEndStr)}`,
+        message: `${week.shifts.length} jadwal shift RUTH minggu ini akan mulai dihapus otomatis ${
+          week.daysUntilDeletion === 0 ? 'hari ini' : `dalam ${week.daysUntilDeletion} hari`
+        } (${formatDate(week.firstDeletionDateStr)}). Segera unduh jadwal jika masih membutuhkan data.`,
+        timestamp: week.firstDeletionDateStr || now.toISOString(),
+        dateStr: `Mulai hapus: ${formatDate(week.firstDeletionDateStr)}`,
+        targetTab: 'jadwal-pengasuh',
+        badgeLabel: countdownLabel,
+        badgeColor:
+          week.daysUntilDeletion <= 2
+            ? 'bg-rose-100 text-rose-800 border-rose-300 font-bold'
+            : 'bg-amber-100 text-amber-900 border-amber-300 font-bold',
+        priority: 'high',
       });
+    });
+
+    // Password Reset Requests for RUTH (Head Admin & Admin RUTH only; Admin/Head Admin resets -> Head Admin only)
+    const isHeadAdmin = currentUser?.role === 'admin';
+    const isRuthAdminOrCanReset =
+      isHeadAdmin || currentUser?.role === 'counselor_ruth' || Boolean(currentUser?.permissions?.can_reset_password);
+    if (isRuthAdminOrCanReset) {
+      (passwordResetRequests || [])
+        .filter((r) => {
+          if (r.status !== 'Menunggu Reset') return false;
+          if (r.mode === 'RUTH') return true;
+          return isHeadAdmin && (r.mode === 'HEAD_ADMIN' || r.mode === 'ALL' || !r.mode);
+        })
+        .forEach((r) => {
+          list.push({
+            id: `pwd-reset-${r.id}`,
+            type: 'password_reset',
+            title: `Permintaan Reset Password: @${r.username}`,
+            message: `Pengguna @${r.username} meminta reset kata sandi akun (${r.mode === 'HEAD_ADMIN' ? 'Head Admin' : r.mode}). Catatan: "${r.catatan || 'Lupa kata sandi'}". Klik untuk menyetel kata sandi baru di tab Keamanan.`,
+            timestamp: r.created_at || now.toISOString(),
+            dateStr: formatDate(r.created_at),
+            targetTab: 'security-backup',
+            badgeLabel: 'Reset Password',
+            badgeColor: 'bg-rose-100 text-rose-800 border-rose-300 font-bold',
+            priority: 'high',
+          });
+        });
+    }
 
     return list.sort((a, b) => {
       if (a.priority === 'high' && b.priority !== 'high') return -1;
       if (b.priority === 'high' && a.priority !== 'high') return 1;
       return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
     });
-  }, [dataBayi, jadwalPengasuh, passwordResetRequests, isMaskedPHI]);
+  }, [dataBayi, jadwalPengasuh, passwordResetRequests, isMaskedPHI, currentUser]);
 
   // Active notifications list based on appMode
   const activeModeNotifications = useMemo(() => {
@@ -617,6 +663,10 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                         <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-800 flex items-center justify-center border border-rose-300">
                           <KeyRound className="w-4 h-4" />
                         </div>
+                      ) : item.type === 'schedule_retention' ? (
+                        <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center border border-amber-300">
+                          <AlertTriangle className="w-4 h-4" />
+                        </div>
                       ) : item.type === 'unscheduled_baby' ? (
                         <div className="w-8 h-8 rounded-xl bg-purple-100 text-[#3E0F8D] flex items-center justify-center border border-purple-200">
                           <Baby className="w-4 h-4" />
@@ -663,7 +713,9 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                         </span>
                         <span className="text-[10px] font-bold text-[#3E0F8D] flex items-center space-x-0.5 hover:underline">
                           <span>
-                            {item.type === 'unscheduled_baby'
+                            {item.type === 'schedule_retention'
+                              ? 'Unduh Jadwal Sebelum Terhapus'
+                              : item.type === 'unscheduled_baby'
                               ? 'Atur Shift Bayi'
                               : item.type === 'unscheduled_client'
                               ? 'Jadwalkan Klien'

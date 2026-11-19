@@ -11,13 +11,15 @@ import {
   UserPlus,
   X,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Link2
 } from 'lucide-react';
 import { DaftarKonselor, UserAccount } from '../../types';
 import { maskPHI, maskPhone, maskEmail } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 import { KonselorAccountInfoModal } from './KonselorAccountInfoModal';
+import { CreateLinkedAccountModal, CreateLinkedAccountPayload, LinkedAccountTarget } from './CreateLinkedAccountModal';
 
 interface DaftarKonselorViewProps {
   data: DaftarKonselor[];
@@ -28,6 +30,9 @@ interface DaftarKonselorViewProps {
   canEdit: boolean;
   currentUser: UserAccount;
   onAccountInfoSave: (id: string, data: Partial<DaftarKonselor>) => Promise<void>;
+  availableUsers?: UserAccount[];
+  canCreateAccount?: boolean;
+  onCreateLinkedAccount?: (payload: CreateLinkedAccountPayload) => Promise<void>;
 }
 
 export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
@@ -39,6 +44,9 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
   canEdit,
   currentUser,
   onAccountInfoSave,
+  availableUsers = [],
+  canCreateAccount = false,
+  onCreateLinkedAccount,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -51,6 +59,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
 
   // Account Info Modal State
   const [accountInfoTarget, setAccountInfoTarget] = useState<DaftarKonselor | null>(null);
+  const [createAccountTarget, setCreateAccountTarget] = useState<LinkedAccountTarget | null>(null);
 
   const [formData, setFormData] = useState({
     nama: '',
@@ -112,6 +121,12 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
     return (data || [])
       .filter((c) => {
         if (!c) return false;
+        const linkedAcc = c.account_id
+          ? availableUsers.find((u) => String(u.id) === String(c.account_id))
+          : null;
+        if (linkedAcc && (linkedAcc.role === 'counselor_ruth' || linkedAcc.role === 'ruth_coordinator' || linkedAcc.role === 'security_auditor')) {
+          return false;
+        }
         const matchesSearch =
           c.nama.toLowerCase().includes(searchTerm.toLowerCase()) ||
           (c.posisi || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -128,7 +143,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
         if (sortBy === 'latest') return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
         return 0;
       });
-  }, [data, searchTerm, filterStatus, sortBy]);
+  }, [data, availableUsers, searchTerm, filterStatus, sortBy]);
 
   const activeFiltersCount = [
     filterStatus !== 'ALL',
@@ -144,9 +159,15 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
   if (filterStatus !== 'ALL') activeFilterChips.push({ key: 'status', label: `Status: ${filterStatus}`, onRemove: () => setFilterStatus('ALL') });
   if (sortBy !== 'name_asc') activeFilterChips.push({ key: 'sort', label: `Urutan Kustom`, onRemove: () => setSortBy('name_asc') });
 
+  const findLinkedAccount = (konselor: DaftarKonselor): UserAccount | null => {
+    if (!konselor.account_id) return null;
+    return availableUsers.find((u) => String(u.id) === String(konselor.account_id)) || null;
+  };
+
   // Determine if current user can edit a specific konselor's account info
   const getCanEditAccountInfo = (konselor: DaftarKonselor): boolean => {
     if (currentUser.role === 'admin' || currentUser.role === 'counselor_boas') return true;
+    if (konselor.account_id && String(konselor.account_id) === String(currentUser.id)) return true;
     if (currentUser.email && konselor.email && currentUser.email === konselor.email) return true;
     if (currentUser.name && konselor.nama && currentUser.name === konselor.nama) return true;
     return false;
@@ -251,7 +272,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
                     <p className="text-xs text-[#9564DD] font-semibold mt-0.5">
                       {c.posisi || 'Konselor BOAS'}
                     </p>
-                    <div className="mt-1.5 flex items-center space-x-2">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <span
                         className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
                           c.status_aktif === 'Aktif'
@@ -268,6 +289,46 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
                           ✓ Lolos Rekrutmen
                         </span>
                       )}
+                      {(() => {
+                        const linkedAcc = findLinkedAccount(c);
+                        if (linkedAcc) {
+                          return (
+                            <span className="text-[10px] font-bold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200 inline-flex items-center space-x-1">
+                              <Link2 className="w-2.5 h-2.5" />
+                              <span>@{linkedAcc.username}</span>
+                            </span>
+                          );
+                        }
+                        if (canCreateAccount && onCreateLinkedAccount) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCreateAccountTarget({
+                                  konselor_id: c.id,
+                                  asal_calon_id: c.asal_calon_id,
+                                  nama: c.nama,
+                                  email: c.email,
+                                  no_wa: c.no_wa,
+                                  kelamin: c.kelamin,
+                                  tempat_tgl_lahir: c.tempat_tgl_lahir,
+                                  alamat: c.alamat,
+                                  posisi: c.posisi,
+                                  keahlian_spesialisasi: c.keahlian_spesialisasi,
+                                  pengalaman: c.pengalaman,
+                                  komitmen_bulan: c.komitmen_bulan,
+                                });
+                              }}
+                              className="text-[10px] font-bold text-[#3E0F8D] bg-purple-50 hover:bg-purple-100 px-2 py-0.5 rounded-full border border-purple-200 inline-flex items-center space-x-1 cursor-pointer transition-colors"
+                            >
+                              <UserPlus className="w-2.5 h-2.5" />
+                              <span>Buat Akun</span>
+                            </button>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -471,10 +532,21 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
         isOpen={accountInfoTarget !== null}
         konselor={accountInfoTarget}
         currentUser={currentUser}
+        linkedAccount={accountInfoTarget ? findLinkedAccount(accountInfoTarget) : null}
         canEdit={accountInfoTarget ? getCanEditAccountInfo(accountInfoTarget) : false}
         onClose={() => setAccountInfoTarget(null)}
         onSave={onAccountInfoSave}
       />
+
+      {onCreateLinkedAccount && (
+        <CreateLinkedAccountModal
+          isOpen={createAccountTarget !== null}
+          target={createAccountTarget}
+          isHeadAdmin={currentUser.role === 'admin'}
+          onClose={() => setCreateAccountTarget(null)}
+          onSubmit={onCreateLinkedAccount}
+        />
+      )}
 
       {/* Archive Modal */}
       {archiveTarget && (

@@ -649,6 +649,7 @@ CREATE TABLE IF NOT EXISTS database_backups (
   filename VARCHAR(255) NOT NULL,
   timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   created_by VARCHAR(255) NOT NULL,
+  scope VARCHAR(20) DEFAULT 'ALL',
   encryption_algorithm VARCHAR(50) DEFAULT 'AES-256-GCM',
   sha256_checksum VARCHAR(128) NOT NULL,
   records_count INTEGER DEFAULT 0,

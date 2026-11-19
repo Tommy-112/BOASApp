@@ -6,11 +6,11 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import helmet from 'helmet';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { db, PRESET_USERS } from './server/db.ts';
+import { db } from './server/db.ts';
 import { computeRecordHash, verifyRecordHash, createAuthToken, verifyAuthToken } from './server/crypto.ts';
 import { DBDATAGRAM_RELATIONS, UserAccount, PasswordResetRequest } from './src/types.ts';
 import { DBDATAGRAM_TABLES, generateSqlDdlSchema } from './src/schema/dbdiagram.ts';
-import { computeCaregiverWeeklyWorkDays } from './src/utils/shiftCoverage.ts';
+import { computeCaregiverWeeklyWorkDays, getOneMonthCutoffDateStr } from './src/utils/shiftCoverage.ts';
 
 const asyncHandler =
   (fn: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<any>) =>
@@ -18,7 +18,10 @@ const asyncHandler =
     Promise.resolve(fn(req, res, next)).catch(next);
 
 async function startServer() {
-  await db.init();
+  // Kick off PostgreSQL initialization without blocking HTTP port startup
+  void db.init().catch((err) => {
+    console.error('[DB INIT ERROR] Will retry on first API request:', err?.message || err);
+  });
 
   const app = express();
   // Trust immediate reverse proxy (Cloud Run / AI Studio) so req.ip reflects client IP
@@ -67,8 +70,17 @@ async function startServer() {
   });
 
   // Cross-Origin Resource Sharing (CORS)
+  const allowedOriginRegex = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$|^https:\/\/[a-z0-9.-]+\.run\.app$/i;
   app.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const origin = req.headers.origin;
+    const explicitOrigin = process.env.ALLOWED_ORIGIN;
+    if (origin && ((explicitOrigin && origin === explicitOrigin) || allowedOriginRegex.test(origin))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else if (process.env.NODE_ENV !== 'production' && origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-role, x-user-id, x-auth-token');
     if (req.method === 'OPTIONS') {
@@ -127,19 +139,95 @@ async function startServer() {
   });
 
   app.use('/api/', apiGeneralLimiter);
-
-  const initialUsers = await db.getUsers();
-  let currentUser = initialUsers[0] || PRESET_USERS[0];
+  app.use(
+    '/api',
+    asyncHandler(async (_req, _res, next) => {
+      await db.init();
+      next();
+    })
+  );
 
   const generateSecureId = (prefix: string): string => {
     const rand = crypto.randomBytes(4).toString('hex');
     return `${prefix}-${Date.now()}-${rand}`;
   };
 
-  // Resolve authenticated actor for the current request against PostgreSQL account table
+  const pickFields = <T = Record<string, any>>(src: any, allowed: readonly string[]): T => {
+    const out: Record<string, any> = {};
+    if (!src || typeof src !== 'object') return out as T;
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(src, key) && src[key] !== undefined) {
+        out[key] = src[key];
+      }
+    }
+    return out as T;
+  };
+
+  const PENJADWALAN_FIELDS = [
+    'nama', 'tgl_masuk', 'alamat', 'email', 'kelamin', 'tipe_klien', 'status_triase',
+    'status_sesi', 'jumlah_sesi', 'formulir_klien_id', 'client_external_id', 'pj_konselor',
+    'konselor_id', 'tanggal_jadwal', 'jam_mulai', 'jam_selesai', 'jam_sesi',
+    'tempat_konseling', 'online_offline', 'folder_id', 'catatan_jadwal', 'nama_lengkap',
+    'nama_panggilan', 'no_wa', 'tempat_tanggal_lahir', 'usia', 'status_perkawinan',
+    'status_mengandung', 'anak_keberapa', 'status_orang_tua', 'tinggal_dengan_siapa',
+    'agama', 'suku_bangsa', 'pendidikan_terakhir', 'pekerjaan', 'nama_instansi',
+    'semester_kelas', 'permintaan_atas_siapa', 'masalah_utama',
+    'terakhir_ke_psikolog_psikiater', 'history_psikolog_psikiater_lama', 'riwayat_obat',
+    'tanda_masalah', 'file_bukti_pembayaran', 'informed_consent',
+  ] as const;
+
+  const CALON_KONSELOR_FIELDS = [
+    'nama', 'kelamin', 'tempat_tgl_lahir', 'no_wa', 'email', 'alamat', 'posisi',
+    'pengalaman', 'file_cv', 'komitmen_bulan', 'file_cv_komitmen_bulan', 'status_seleksi',
+  ] as const;
+
+  const DAFTAR_KONSELOR_FIELDS = [
+    'nama', 'nama_lengkap', 'kelamin', 'tempat_tgl_lahir', 'usia', 'no_wa', 'email',
+    'alamat', 'posisi', 'keahlian_spesialisasi', 'pengalaman', 'file_cv', 'komitmen_bulan',
+    'status_aktif', 'status_aktif_bool', 'asal_calon_id', 'account_id', 'tgl_diterima',
+  ] as const;
+
+  const FOLDER_KLIEN_FIELDS = [
+    'klien_id', 'nama_klien', 'nama_folder', 'catatan', 'status_triase', 'pj_konselor',
+  ] as const;
+
+  const LAPORAN_SESI_FIELDS = [
+    'jadwal_id', 'folder_id', 'klien_id', 'client_external_id', 'counselor_id',
+    'jam_mulai', 'jam_selesai', 'inisial_klien', 'tanggal', 'nama_konselor',
+    'keluhan_awal', 'hasil_konseling', 'intervensi', 'riwayat_obat',
+    'sesi_lanjutan', 'alasan_keterangan', 'catatan', 'sesi_ke',
+  ] as const;
+
+  const FORMULIR_KLIEN_FIELDS = [
+    'timestamp', 'input_timestamp', 'informed_consent', 'nama_lengkap', 'nama_panggilan',
+    'no_wa', 'email', 'kelamin', 'tempat_tanggal_lahir', 'usia', 'status_perkawinan',
+    'status_mengandung', 'alamat', 'anak_keberapa', 'status_orang_tua',
+    'tinggal_dengan_siapa', 'agama', 'suku_bangsa', 'pendidikan_terakhir', 'pekerjaan',
+    'nama_instansi', 'semester_kelas', 'permintaan_atas_siapa', 'masalah_utama',
+    'terakhir_ke_psikolog_psikiater', 'history_psikolog_psikiater_lama', 'riwayat_obat',
+    'tanda_masalah', 'file_bukti_pembayaran', 'source', 'client_category',
+  ] as const;
+
+  const DATA_PENGASUH_FIELDS = [
+    'account_id', 'nama', 'tipe', 'status', 'is_trained', 'training_status',
+    'jam_manual', 'total_jam_asuh', 'tempat_tanggal_lahir', 'alamat', 'email', 'no_wa',
+  ] as const;
+
+  const DATA_BAYI_FIELDS = [
+    'nama', 'tempat_tanggal_lahir', 'tanggal_masuk', 'tanggal_keluar',
+    'berat_badan_kg', 'tinggi_badan_cm', 'panjang_badan_cm', 'status', 'catatan_medis',
+  ] as const;
+
+  const JADWAL_PENGASUH_FIELDS = [
+    'tanggal', 'nama_pengasuh', 'pengasuh', 'pengasuh_id', 'bayi_1_id', 'bayi_2_id',
+    'bayi_3_id', 'shift', 'jam_shift', 'shift_jam_manual', 'durasi_jam', 'status',
+    'bayi_1', 'bayi_2', 'bayi_3', 'tipe_pengasuh', 'keahlian', 'catatan',
+  ] as const;
+
+  // Resolve authenticated actor strictly via cryptographically verified HMAC token
   const resolveActor = async (req: express.Request): Promise<UserAccount> => {
     const authHeader = req.headers['authorization'] || (req.headers['x-auth-token'] as string);
-    const rawToken = authHeader || req.body?.token;
+    const rawToken = authHeader;
     if (rawToken) {
       const token =
         typeof rawToken === 'string' && rawToken.startsWith('Bearer ')
@@ -156,22 +244,6 @@ async function startServer() {
           }
         }
       }
-    }
-
-    if (process.env.NODE_ENV !== 'production') {
-      const actorId = req.body?.actor?.id || (req.headers['x-user-id'] as string);
-      if (actorId) {
-        const realUser = await db.findUserById(actorId);
-        if (realUser) return realUser;
-      }
-
-      const actorUsername = req.body?.actor?.username || (req.headers['x-user-username'] as string);
-      if (actorUsername) {
-        const realUser = await db.findUserByUsername(String(actorUsername));
-        if (realUser) return realUser;
-      }
-
-      return currentUser;
     }
 
     return {
@@ -212,7 +284,6 @@ async function startServer() {
         });
       }
 
-      currentUser = matched;
       const safeUser = db.sanitizeUser(matched);
       const token = createAuthToken(safeUser);
       await db.recordAuditLog(
@@ -230,11 +301,26 @@ async function startServer() {
     })
   );
 
+  const getActorFoundationScope = (actor: UserAccount): 'ALL' | 'BOAS' | 'RUTH' => {
+    if (actor.role === 'admin') return 'ALL';
+    if (actor.role === 'counselor_ruth' || (actor.role !== 'counselor_boas' && actor.mode === 'RUTH')) {
+      return 'RUTH';
+    }
+    return 'BOAS';
+  };
+
   app.get(
     '/api/auth/me',
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
-      const availableUsers = await db.getSafeUsers();
+      const allUsers = await db.getSafeUsers();
+      const scope = getActorFoundationScope(actor);
+      const availableUsers =
+        actor.role === 'security_auditor'
+          ? []
+          : scope === 'ALL'
+          ? allUsers
+          : allUsers.filter((u) => u.mode === scope);
       res.json({
         user: db.sanitizeUser(actor),
         availableUsers,
@@ -245,7 +331,13 @@ async function startServer() {
   app.get(
     '/api/auth/users',
     asyncHandler(async (req, res) => {
-      const users = await db.getSafeUsers();
+      const actor = await resolveActor(req);
+      if (actor.role === 'security_auditor') {
+        return res.status(401).json({ success: false, error: 'Autentikasi Diperlukan.' });
+      }
+      const allUsers = await db.getSafeUsers();
+      const scope = getActorFoundationScope(actor);
+      const users = scope === 'ALL' ? allUsers : allUsers.filter((u) => u.mode === scope);
       res.json({ users });
     })
   );
@@ -267,7 +359,18 @@ async function startServer() {
         });
       }
 
-      const { username, name, password, role, mode, email, account_type } = req.body || {};
+      const {
+        username,
+        name,
+        password,
+        role,
+        mode,
+        email,
+        account_type,
+        konselor_id,
+        asal_calon_id,
+        counselor_data,
+      } = req.body || {};
 
       if (!username || !password || !name) {
         return res.status(400).json({ success: false, error: 'Username, Nama, dan Password wajib diisi.' });
@@ -285,38 +388,157 @@ async function startServer() {
         });
       }
 
+      const VALID_USER_ROLES = ['admin', 'counselor_boas', 'counselor_ruth', 'boas_counselor', 'counselor', 'ruth_coordinator'] as const;
       const trimmedUser = String(username).trim();
+      const actorScope = getActorFoundationScope(actor);
+      const normalizedMode = mode === 'RUTH' ? 'RUTH' : 'BOAS';
+      const normalizedRole = role || (actorScope === 'RUTH' ? 'ruth_coordinator' : 'boas_counselor');
+
+      if (!VALID_USER_ROLES.includes(normalizedRole)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Peran pengguna tidak valid.',
+        });
+      }
+
+      // Admin BOAS (and non-Head Admin BOAS) can ONLY create Konselor BOAS (boas_counselor) accounts
+      if (actorScope === 'BOAS' && (normalizedMode !== 'BOAS' || normalizedRole !== 'boas_counselor')) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Admin BOAS hanya dapat membuat akun khusus Konselor BOAS.',
+        });
+      }
+      if (actorScope === 'RUTH' && (normalizedMode !== 'RUTH' || normalizedRole !== 'ruth_coordinator')) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Akun RUTH hanya dapat membuat akun Koordinator Pengasuh / Relawan RUTH.',
+        });
+      }
+
       const existing = await db.findUserByUsername(trimmedUser);
       if (existing) {
         return res.status(400).json({ success: false, error: `Username "${trimmedUser}" sudah terdaftar.` });
       }
+
+      const now = new Date().toISOString();
+      const effectiveMode = actorScope === 'ALL' ? normalizedMode : actorScope;
+      const effectiveAccountType =
+        actorScope === 'ALL'
+          ? account_type || (normalizedRole === 'admin' || normalizedRole === 'counselor_boas' || normalizedRole === 'counselor_ruth' ? 'admin' : 'counselor')
+          : 'counselor';
 
       const newUser: UserAccount = {
         id: `usr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         username: trimmedUser,
         password: trimmedPass,
         name: String(name).trim(),
-        role: role || 'counselor',
-        account_type: account_type || (role === 'admin' ? 'admin' : 'counselor'),
-        mode: mode === 'RUTH' ? 'RUTH' : 'BOAS',
+        role: normalizedRole,
+        account_type: effectiveAccountType,
+        mode: effectiveMode,
         email: String(email || '').trim(),
         avatar: '',
-        created_at: new Date().toISOString(),
+        created_at: now,
       };
 
       const createdUser = await db.createUser(newUser);
+
+      const isCounselorAccount =
+        createdUser.role === 'admin' ||
+        createdUser.role === 'counselor_boas' ||
+        createdUser.role === 'boas_counselor' ||
+        createdUser.role === 'counselor';
+
+      let linkedCounselor: any = null;
+      if (isCounselorAccount) {
+        // Ensure counselor/BOAS accounts have linked counselor data in PostgreSQL
+        const cInput = (counselor_data && typeof counselor_data === 'object' ? counselor_data : req.body) || {};
+        const allCounselors = await db.getDaftarKonselor();
+        const targetKonselorId = konselor_id || cInput.konselor_id;
+        const targetCalonId = asal_calon_id || cInput.asal_calon_id;
+
+        let existingCounselor = targetKonselorId
+          ? allCounselors.find((k) => k.id === targetKonselorId)
+          : undefined;
+        if (!existingCounselor && targetCalonId) {
+          existingCounselor = allCounselors.find((k) => k.asal_calon_id === targetCalonId);
+        }
+
+        const defaultPosisi =
+          createdUser.role === 'admin'
+            ? 'Head Admin & Konselor'
+            : createdUser.role === 'counselor_boas'
+            ? 'Admin BOAS & Konselor'
+            : 'Konselor BOAS';
+
+        if (existingCounselor) {
+          const { data_hash: _oldHash, ...rest } = existingCounselor;
+          const updatedWithoutHash = {
+            ...rest,
+            account_id: createdUser.id,
+            nama: cInput.nama || existingCounselor.nama || createdUser.name,
+            email: cInput.email || existingCounselor.email || createdUser.email || '',
+            no_wa: cInput.no_wa ?? existingCounselor.no_wa ?? '',
+            kelamin: cInput.kelamin || existingCounselor.kelamin || 'P',
+            tempat_tgl_lahir: cInput.tempat_tgl_lahir ?? existingCounselor.tempat_tgl_lahir ?? '',
+            alamat: cInput.alamat ?? existingCounselor.alamat ?? '',
+            posisi: cInput.posisi || existingCounselor.posisi || defaultPosisi,
+            keahlian_spesialisasi: cInput.keahlian_spesialisasi ?? existingCounselor.keahlian_spesialisasi ?? '',
+            pengalaman: cInput.pengalaman ?? existingCounselor.pengalaman ?? '',
+            komitmen_bulan: cInput.komitmen_bulan ?? existingCounselor.komitmen_bulan,
+            edited_by: actor.id || actor.name,
+            edited_at: now,
+            updated_at: now,
+          };
+          linkedCounselor = await db.saveDaftarKonselor({
+            ...updatedWithoutHash,
+            data_hash: computeRecordHash(updatedWithoutHash),
+          });
+        } else {
+          const newWithoutHash = {
+            id: generateSecureId('dk'),
+            account_id: createdUser.id,
+            asal_calon_id: targetCalonId || undefined,
+            nama: cInput.nama || createdUser.name,
+            nama_lengkap: cInput.nama || createdUser.name,
+            kelamin: (cInput.kelamin === 'L' ? 'L' : 'P') as 'L' | 'P',
+            tempat_tgl_lahir: cInput.tempat_tgl_lahir || '',
+            no_wa: cInput.no_wa || '',
+            email: cInput.email || createdUser.email || '',
+            alamat: cInput.alamat || '',
+            posisi: cInput.posisi || defaultPosisi,
+            keahlian_spesialisasi: cInput.keahlian_spesialisasi || '',
+            pengalaman: cInput.pengalaman || '',
+            komitmen_bulan: cInput.komitmen_bulan ? Number(cInput.komitmen_bulan) : undefined,
+            status_aktif: 'Aktif' as const,
+            status_aktif_bool: true,
+            tgl_diterima: now.slice(0, 10),
+            edited_by: actor.id || actor.name,
+            edited_at: now,
+            created_at: now,
+            updated_at: now,
+          };
+          linkedCounselor = await db.saveDaftarKonselor({
+            ...newWithoutHash,
+            data_hash: computeRecordHash(newWithoutHash),
+          });
+        }
+      }
+
       await db.recordAuditLog(
         actor.name || 'Admin',
         actor.role || 'admin',
         'CREATE',
         'Audit Trail',
-        `Membuat akun pengguna baru: ${createdUser.username} (${createdUser.name}, Peran: ${createdUser.role}, Mode: ${createdUser.mode})`
+        `Membuat akun pengguna baru: ${createdUser.username} (${createdUser.name}, Peran: ${createdUser.role}, Mode: ${createdUser.mode})${linkedCounselor ? ` & menghubungkan profil konselor ${linkedCounselor.id}` : ''}`
       );
 
       res.json({
         success: true,
         user: createdUser,
-        message: `Akun ${createdUser.username} berhasil dibuat untuk yayasan ${createdUser.mode}.`,
+        counselor: linkedCounselor,
+        message: linkedCounselor
+          ? `Akun ${createdUser.username} berhasil dibuat & terhubung dengan data konselor.`
+          : `Akun ${createdUser.username} berhasil dibuat.`,
       });
     })
   );
@@ -351,6 +573,14 @@ async function startServer() {
         return res.status(403).json({
           success: false,
           error: 'Akses Ditolak: Hanya Head Admin yang berhak mereset password akun Head Admin.',
+        });
+      }
+
+      const reqScope = getActorFoundationScope(requestingUser);
+      if (!isSelf && reqScope !== 'ALL' && targetUser.mode !== reqScope) {
+        return res.status(403).json({
+          success: false,
+          error: `Akses Ditolak: Akun ${reqScope} hanya dapat mereset password pengguna dalam ruang lingkup ${reqScope}.`,
         });
       }
 
@@ -476,6 +706,14 @@ async function startServer() {
         });
       }
 
+      const actorScope = getActorFoundationScope(actor);
+      if (actorScope !== 'ALL' && targetUser.mode !== actorScope) {
+        return res.status(403).json({
+          success: false,
+          error: `Akses Ditolak: Akun ${actorScope} hanya dapat menghapus pengguna dalam ruang lingkup ${actorScope}.`,
+        });
+      }
+
       const success = await db.deleteUser(id);
       if (!success) {
         return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
@@ -493,12 +731,39 @@ async function startServer() {
     })
   );
 
+  const isAdminAccount = (u?: UserAccount | null): boolean =>
+    Boolean(
+      u &&
+        (u.role === 'admin' ||
+          u.role === 'counselor_boas' ||
+          u.role === 'counselor_ruth' ||
+          u.account_type === 'admin')
+    );
+
+  const getResetRequestTargetScope = (
+    reqItem: PasswordResetRequest,
+    users: UserAccount[]
+  ): 'BOAS' | 'RUTH' | 'HEAD_ADMIN' => {
+    if (reqItem.mode === 'HEAD_ADMIN') return 'HEAD_ADMIN';
+    const targetUser = users.find(
+      (u) =>
+        u.username.toLowerCase() === reqItem.username.toLowerCase() ||
+        (reqItem.email && u.email && u.email.toLowerCase() === reqItem.email.toLowerCase())
+    );
+    if (isAdminAccount(targetUser) || reqItem.username.toLowerCase() === 'kaklael') {
+      return 'HEAD_ADMIN';
+    }
+    if (reqItem.mode === 'RUTH' || targetUser?.mode === 'RUTH') return 'RUTH';
+    if (reqItem.mode === 'BOAS' || targetUser?.mode === 'BOAS') return 'BOAS';
+    return 'HEAD_ADMIN';
+  };
+
   app.post(
     '/api/auth/forgot-password',
     forgotPasswordRateLimiter,
     asyncHandler(async (req, res) => {
       const { username, email, catatan } = req.body || {};
-      const inputVal = String(username || email || '').trim();
+      const inputVal = String(username || email || '').trim().slice(0, 150);
 
       if (!inputVal) {
         return res.status(400).json({ success: false, error: 'Harap masukkan username atau email Anda.' });
@@ -511,29 +776,57 @@ async function startServer() {
           (u.email && u.email.toLowerCase() === inputVal.toLowerCase())
       );
 
+      const cleanNote = catatan ? String(catatan).trim().slice(0, 500) : 'Permintaan reset password diajukan dari halaman login.';
+
+      let targetMode: 'BOAS' | 'RUTH' | 'HEAD_ADMIN' = 'HEAD_ADMIN';
+      if (matchedUser) {
+        if (isAdminAccount(matchedUser)) {
+          targetMode = 'HEAD_ADMIN';
+        } else if (matchedUser.mode === 'RUTH') {
+          targetMode = 'RUTH';
+        } else {
+          targetMode = 'BOAS';
+        }
+      }
+
+      const recipients =
+        targetMode === 'HEAD_ADMIN'
+          ? ['Head Admin']
+          : targetMode === 'RUTH'
+          ? ['Admin RUTH', 'Head Admin']
+          : ['Admin BOAS', 'Head Admin'];
+
       const resetReq: PasswordResetRequest = {
         id: `rst-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         username: matchedUser ? matchedUser.username : inputVal,
         nama: matchedUser ? matchedUser.name : inputVal,
         email: matchedUser ? matchedUser.email : inputVal.includes('@') ? inputVal : '',
-        mode: matchedUser ? matchedUser.mode : 'ALL',
+        mode: targetMode,
         status: 'Menunggu Reset',
-        catatan: catatan || 'Permintaan reset password diajukan dari halaman login.',
+        catatan: cleanNote,
         created_at: new Date().toISOString(),
       };
 
       await db.createPasswordResetRequest(resetReq);
       await db.recordAuditLog(
         resetReq.username,
-        'boas_counselor',
+        matchedUser?.role || 'boas_counselor',
         'UPDATE',
         'Audit Trail',
-        `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${resetReq.mode}). Notifikasi dikirimkan ke Admin BOAS & Admin RUTH.`
+        `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${targetMode}). Notifikasi dikirimkan khusus ke ${recipients.join(' & ')}.`
       );
+
+      const targetDesc =
+        targetMode === 'HEAD_ADMIN'
+          ? 'Head Admin'
+          : targetMode === 'RUTH'
+          ? 'Admin RUTH & Head Admin'
+          : 'Admin BOAS & Head Admin';
 
       res.json({
         success: true,
-        message: `Permintaan reset password untuk "${resetReq.username}" telah terkirim. Admin BOAS dan Admin RUTH telah menerima notifikasi reset password.`,
+        message: `Permintaan reset password untuk "${resetReq.username}" telah terkirim ke ${targetDesc}.`,
+        recipients,
         request: resetReq,
       });
     })
@@ -542,9 +835,32 @@ async function startServer() {
   app.get(
     '/api/auth/password-reset-requests',
     asyncHandler(async (req, res) => {
+      const actor = await resolveActor(req);
+      if (actor.role === 'security_auditor') {
+        return res.status(401).json({ success: false, error: 'Autentikasi Diperlukan.' });
+      }
+      const canViewResets =
+        actor.role === 'admin' ||
+        actor.role === 'counselor_boas' ||
+        actor.role === 'counselor_ruth' ||
+        Boolean(actor.permissions?.can_reset_password);
+      if (!canViewResets) {
+        return res.json({ success: true, requests: [] });
+      }
+
+      const [allRequests, users] = await Promise.all([
+        db.getPasswordResetRequests(),
+        db.getUsers(),
+      ]);
+
+      const actorScope = getActorFoundationScope(actor);
+      const requests =
+        actorScope === 'ALL'
+          ? allRequests
+          : allRequests.filter((r) => getResetRequestTargetScope(r, users) === actorScope);
       res.json({
         success: true,
-        requests: await db.getPasswordResetRequests(),
+        requests,
       });
     })
   );
@@ -560,7 +876,8 @@ async function startServer() {
         requestingUser.role === 'admin' ||
         requestingUser.role === 'counselor_boas' ||
         requestingUser.role === 'counselor_ruth' ||
-        requestingUser.account_type === 'admin';
+        requestingUser.account_type === 'admin' ||
+        Boolean(requestingUser.permissions?.can_reset_password);
       if (!isAuthorizedAdmin) {
         return res.status(403).json({
           success: false,
@@ -568,24 +885,40 @@ async function startServer() {
         });
       }
 
+      if (!newPassword || String(newPassword).trim().length < 6) {
+        return res.status(400).json({
+          success: false,
+          error: 'Password baru minimal 6 karakter demi keamanan akun.',
+        });
+      }
+
       const adminName = resolvedBy || requestingUser.name || 'Admin';
-      const requests = await db.getPasswordResetRequests();
+      const [requests, users] = await Promise.all([
+        db.getPasswordResetRequests(),
+        db.getUsers(),
+      ]);
       const reqItem = requests.find((r) => r.id === id);
       if (!reqItem) {
         return res.status(404).json({ success: false, error: 'Permintaan reset tidak ditemukan.' });
       }
 
-      const targetUser = await db.findUserByUsername(reqItem.username);
-      const isTargetHeadAdmin = targetUser?.role === 'admin' || reqItem.username.toLowerCase() === 'kaklael';
-
-      if (isTargetHeadAdmin && requestingUser.role !== 'admin') {
+      const targetScope = getResetRequestTargetScope(reqItem, users);
+      if (targetScope === 'HEAD_ADMIN' && requestingUser.role !== 'admin') {
         return res.status(403).json({
           success: false,
-          error: 'Akses Ditolak: Hanya Head Admin yang berhak mereset password akun Head Admin.',
+          error: 'Akses Ditolak: Permintaan reset password untuk akun Admin / Head Admin hanya dapat diproses oleh Head Admin.',
         });
       }
 
-      const ok = await db.resolvePasswordResetRequest(id, requestingUser.id || adminName, newPassword);
+      const reqScope = getActorFoundationScope(requestingUser);
+      if (reqScope !== 'ALL' && targetScope !== reqScope) {
+        return res.status(403).json({
+          success: false,
+          error: `Akses Ditolak: Akun ${reqScope} hanya dapat menyelesaikan permintaan reset ruang lingkup ${reqScope}.`,
+        });
+      }
+
+      const ok = await db.resolvePasswordResetRequest(id, requestingUser.id || adminName, String(newPassword).trim());
       if (!ok) {
         return res.status(404).json({ success: false, error: 'Permintaan reset tidak ditemukan.' });
       }
@@ -605,15 +938,25 @@ async function startServer() {
     })
   );
 
-  // Schema & Relational Database Architecture endpoint
-  app.get('/api/schema/dbdiagram', (req, res) => {
-    res.json({
-      success: true,
-      tables: DBDATAGRAM_TABLES,
-      relations: DBDATAGRAM_RELATIONS,
-      sql_ddl: generateSqlDdlSchema(),
-    });
-  });
+  // Schema & Relational Database Architecture endpoint (Admin Only)
+  app.get(
+    '/api/schema/dbdiagram',
+    asyncHandler(async (req, res) => {
+      const actor = await resolveActor(req);
+      if (actor.role === 'security_auditor') {
+        return res.status(401).json({ success: false, error: 'Autentikasi Diperlukan.' });
+      }
+      if (actor.role !== 'admin' && actor.role !== 'counselor_boas' && actor.role !== 'counselor_ruth') {
+        return res.status(403).json({ success: false, error: 'Akses Ditolak: Khusus Administrator.' });
+      }
+      res.json({
+        success: true,
+        tables: DBDATAGRAM_TABLES,
+        relations: DBDATAGRAM_RELATIONS,
+        sql_ddl: generateSqlDdlSchema(),
+      });
+    })
+  );
 
   // ===================== RBAC MIDDLEWARE =====================
 
@@ -621,16 +964,16 @@ async function startServer() {
     '/api/boas',
     asyncHandler(async (req, res, next) => {
       const actor = await resolveActor(req);
-      if (process.env.NODE_ENV === 'production' && actor.role === 'security_auditor') {
+      if (actor.role === 'security_auditor') {
         return res.status(401).json({
           success: false,
           error: 'Autentikasi Diperlukan: Silakan login terlebih dahulu untuk mengakses data BOAS.',
         });
       }
-      if (actor.role === 'counselor_ruth') {
+      if (actor.role === 'counselor_ruth' || actor.role === 'ruth_coordinator') {
         return res.status(403).json({
           success: false,
-          error: 'Akses Ditolak: Pengasuh RUTH tidak memiliki izin mengakses data konseling BOAS.',
+          error: 'Akses Ditolak: Akun RUTH tidak memiliki izin mengakses data konseling BOAS.',
         });
       }
       next();
@@ -641,16 +984,20 @@ async function startServer() {
     '/api/ruth',
     asyncHandler(async (req, res, next) => {
       const actor = await resolveActor(req);
-      if (process.env.NODE_ENV === 'production' && actor.role === 'security_auditor') {
+      if (actor.role === 'security_auditor') {
         return res.status(401).json({
           success: false,
           error: 'Autentikasi Diperlukan: Silakan login terlebih dahulu untuk mengakses data RUTH.',
         });
       }
-      if (actor.role === 'counselor_boas') {
+      if (
+        actor.role === 'counselor_boas' ||
+        actor.role === 'boas_counselor' ||
+        actor.username?.toLowerCase() === 'kakeriska'
+      ) {
         return res.status(403).json({
           success: false,
-          error: 'Akses Ditolak: Counselor BOAS tidak memiliki izin mengakses data RUTH.',
+          error: 'Akses Ditolak: Akun BOAS tidak memiliki izin mengakses data RUTH.',
         });
       }
       next();
@@ -665,13 +1012,12 @@ async function startServer() {
         actor.role === 'admin' ||
         actor.role === 'counselor_boas' ||
         actor.role === 'counselor_ruth' ||
-        Boolean(actor.permissions?.can_view_audit_trail) ||
         Boolean(actor.permissions?.can_manage_backup);
 
       if (!hasSecurityAccess) {
         return res.status(403).json({
           success: false,
-          error: 'Akses Ditolak: Hanya Administrator yang berhak mengakses Audit Trail dan Manajemen Keamanan.',
+          error: 'Akses Ditolak: Hanya Administrator yang berhak mengakses Manajemen Keamanan.',
         });
       }
       next();
@@ -846,7 +1192,7 @@ async function startServer() {
         });
       }
 
-      const { item: _i, actor: _a, ...newKlien } = raw;
+      const newKlien = pickFields<any>(raw, PENJADWALAN_FIELDS);
       const id = generateSecureId('kln');
       const now = new Date().toISOString();
       const laporans = await db.getLaporanSesiKonseling();
@@ -917,7 +1263,13 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak mengubah jadwal penjadwalan klien.',
+        });
+      }
+      const payload = pickFields<any>(rawUpdates, PENJADWALAN_FIELDS);
 
       const mergedCandidate = {
         ...existing,
@@ -982,6 +1334,12 @@ async function startServer() {
     ['/api/boas/penjadwalan-klien/:id', '/api/boas/klien/:id'],
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus atau mengarsipkan penjadwalan klien.',
+        });
+      }
       await handleResourceDelete(
         res,
         actor,
@@ -1016,12 +1374,64 @@ async function startServer() {
     })
   );
 
+  const ensureKonselorForAcceptedCalon = async (calon: any, actor: UserAccount, now: string) => {
+    if (calon.status_seleksi !== 'Lolos Seleksi') return null;
+    const daftarKonselor = await db.getDaftarKonselor();
+    const existingKonselor = daftarKonselor.find(
+      (k) => k.asal_calon_id === calon.id || k.nama.toLowerCase() === String(calon.nama || '').toLowerCase()
+    );
+    if (existingKonselor) return existingKonselor;
+
+    const konselorItemWithoutHash = {
+      id: generateSecureId('dk'),
+      nama: calon.nama,
+      nama_lengkap: calon.nama,
+      kelamin: calon.kelamin || 'P',
+      tempat_tgl_lahir: calon.tempat_tgl_lahir || '',
+      no_wa: calon.no_wa || '',
+      email: calon.email || '',
+      alamat: calon.alamat || '',
+      posisi: calon.posisi || 'Konselor BOAS',
+      pengalaman: calon.pengalaman || '',
+      file_cv: calon.file_cv || calon.file_cv_komitmen_bulan || '',
+      komitmen_bulan: calon.komitmen_bulan,
+      tgl_diterima: now.slice(0, 10),
+      status_aktif: 'Aktif' as const,
+      status_aktif_bool: true,
+      asal_calon_id: calon.id,
+      edited_by: actor.id || actor.name,
+      edited_at: now,
+      created_at: now,
+      updated_at: now,
+    };
+    const konselorItem = {
+      ...konselorItemWithoutHash,
+      data_hash: computeRecordHash(konselorItemWithoutHash),
+    };
+    await db.saveDaftarKonselor(konselorItem);
+    await db.recordAuditLog(
+      actor.name,
+      actor.role,
+      'CREATE',
+      'Daftar Konselor' as any,
+      `Otomatis menambahkan calon konselor lolos seleksi ke Daftar Konselor: ${konselorItem.nama}`,
+      konselorItem.id
+    );
+    return konselorItem;
+  };
+
   app.post(
     '/api/boas/calon-konselor',
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { item: _i, actor: _a, ...newCalon } = raw;
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak mengelola data calon konselor.',
+        });
+      }
+      const newCalon = pickFields<any>(raw, CALON_KONSELOR_FIELDS);
       const id = generateSecureId('ck');
       const now = new Date().toISOString();
       const itemWithoutHash = {
@@ -1045,7 +1455,8 @@ async function startServer() {
         `Mendaftarkan calon konselor baru: ${item.nama} - Posisi: ${item.posisi}`,
         id
       );
-      res.status(201).json({ success: true, data: item, ...item });
+      const konselor = await ensureKonselorForAcceptedCalon(item, actor, now);
+      res.status(201).json({ success: true, data: item, konselor, ...item });
     })
   );
 
@@ -1059,7 +1470,13 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak mengubah data calon konselor.',
+        });
+      }
+      const payload = pickFields<any>(rawUpdates, CALON_KONSELOR_FIELDS);
 
       const updatedWithoutHash = {
         ...existing,
@@ -1083,43 +1500,9 @@ async function startServer() {
         id
       );
 
-      if (updated.status_seleksi === 'Lolos Seleksi') {
-        const daftarKonselor = await db.getDaftarKonselor();
-        const alreadyIn = daftarKonselor.some(
-          (k) => k.asal_calon_id === id || k.nama.toLowerCase() === updated.nama.toLowerCase()
-        );
-        if (!alreadyIn) {
-          const konselorItemWithoutHash = {
-            id: `dk-${Date.now()}`,
-            nama: updated.nama,
-            kelamin: updated.kelamin,
-            tempat_tgl_lahir: updated.tempat_tgl_lahir,
-            no_wa: updated.no_wa,
-            email: updated.email,
-            alamat: updated.alamat,
-            posisi: updated.posisi || 'Konselor BOAS',
-            status_aktif: 'Aktif' as const,
-            asal_calon_id: id,
-            created_at: now,
-            updated_at: now,
-          };
-          const konselorItem = {
-            ...konselorItemWithoutHash,
-            data_hash: computeRecordHash(konselorItemWithoutHash),
-          };
-          await db.saveDaftarKonselor(konselorItem);
-          await db.recordAuditLog(
-            actor.name,
-            actor.role,
-            'CREATE',
-            'Daftar Konselor' as any,
-            `Otomatis menambahkan calon konselor lolos seleksi ke Daftar Konselor: ${konselorItem.nama}`,
-            konselorItem.id
-          );
-        }
-      }
+      const konselor = await ensureKonselorForAcceptedCalon(updated, actor, now);
 
-      res.json({ success: true, data: updated, ...updated });
+      res.json({ success: true, data: updated, konselor, ...updated });
     })
   );
 
@@ -1127,6 +1510,12 @@ async function startServer() {
     '/api/boas/calon-konselor/:id',
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus atau mengarsipkan calon konselor.',
+        });
+      }
       await handleResourceDelete(
         res,
         actor,
@@ -1155,7 +1544,19 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { item: _i, actor: _a, ...newKonselor } = raw;
+      const isSelfCreate = String(raw?.account_id || '') === actor.id;
+      if (!isBoasAdmin(actor) && !isSelfCreate) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menambahkan konselor baru.',
+        });
+      }
+      const newKonselor = pickFields<any>(raw, DAFTAR_KONSELOR_FIELDS);
+      if (!isBoasAdmin(actor)) {
+        newKonselor.account_id = actor.id;
+        delete newKonselor.asal_calon_id;
+        delete newKonselor.tgl_diterima;
+      }
       const id = generateSecureId('dk');
       const now = new Date().toISOString();
       const itemWithoutHash = {
@@ -1194,19 +1595,36 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      const payload = pickFields<any>(rawUpdates, DAFTAR_KONSELOR_FIELDS);
+      const clean = (s: string) => String(s || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
 
       if (!existing && payload.nama) {
-        const clean = (s: string) => s.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
         const targetClean = clean(payload.nama);
         existing = allKonselor.find(
           (k) => clean(k.nama) === targetClean || clean(k.nama).includes(targetClean) || targetClean.includes(clean(k.nama))
         );
       }
 
+      const actorIsAdmin = isBoasAdmin(actor);
+      if (!actorIsAdmin) {
+        const isOwnExisting =
+          existing &&
+          (String(existing.account_id || '') === actor.id || clean(existing.nama) === clean(actor.name));
+        const isOwnNew = !existing && (id === `temp-${actor.id}` || String(rawUpdates?.account_id || '') === actor.id);
+        if (!isOwnExisting && !isOwnNew) {
+          return res.status(403).json({
+            success: false,
+            error: 'Akses Ditolak: Konselor hanya dapat memperbarui profil akun miliknya sendiri.',
+          });
+        }
+        delete payload.account_id;
+        delete payload.asal_calon_id;
+      }
+
       if (!existing) {
         const newWithoutHash = {
           ...payload,
+          ...(actorIsAdmin ? {} : { account_id: actor.id }),
           id: id.startsWith('temp-') ? `dk-${Date.now()}` : id,
           nama: payload.nama || 'Konselor BOAS',
           status_aktif: payload.status_aktif || 'Aktif',
@@ -1260,6 +1678,12 @@ async function startServer() {
     '/api/boas/daftar-konselor/:id',
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus atau mengarsipkan data konselor.',
+        });
+      }
       await handleResourceDelete(
         res,
         actor,
@@ -1291,7 +1715,7 @@ async function startServer() {
         return res.status(403).json({ success: false, error: 'Akses Ditolak: Diperlukan hak akses klinis BOAS.' });
       }
       const raw = req.body.item || req.body;
-      const { item: _i, actor: _a, ...newFolder } = raw;
+      const newFolder = pickFields<any>(raw, FOLDER_KLIEN_FIELDS);
       const id = generateSecureId('fld');
       const now = new Date().toISOString();
       const item = {
@@ -1359,7 +1783,7 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { item: _i, actor: _a, ...newLaporan } = raw;
+      const newLaporan = pickFields<any>(raw, LAPORAN_SESI_FIELDS);
       const id = generateSecureId('rwk');
       const now = new Date().toISOString();
       const itemWithoutHash = {
@@ -1398,7 +1822,7 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      const payload = pickFields<any>(rawUpdates, LAPORAN_SESI_FIELDS);
 
       const updatedWithoutHash = {
         ...existing,
@@ -1469,7 +1893,13 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { item: _i, actor: _a, ...newFormulir } = raw;
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menambahkan formulir klien.',
+        });
+      }
+      const newFormulir = pickFields<any>(raw, FORMULIR_KLIEN_FIELDS);
       const id = generateSecureId('dft');
       const now = new Date().toISOString();
       const itemWithoutHash = sanitizeRuthClientRecord({
@@ -1508,7 +1938,13 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak mengubah formulir klien.',
+        });
+      }
+      const payload = pickFields<any>(rawUpdates, FORMULIR_KLIEN_FIELDS);
 
       const updatedWithoutHash = sanitizeRuthClientRecord({
         ...existing,
@@ -1539,6 +1975,12 @@ async function startServer() {
     ['/api/boas/formulir-klien/:id', '/api/boas/daftar-klien/:id'],
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus atau mengarsipkan formulir klien.',
+        });
+      }
       await handleResourceDelete(
         res,
         actor,
@@ -1556,6 +1998,12 @@ async function startServer() {
 
   const handleGFormSync = asyncHandler(async (req, res) => {
     const actor = await resolveActor(req);
+    if (!isBoasAdmin(actor)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Akses Ditolak: Hanya Admin BOAS yang berhak melakukan sinkronisasi Google Form.',
+      });
+    }
     const pulledRecords = await db.pullGoogleFormsResponses();
     await db.recordAuditLog(
       actor.name,
@@ -1600,7 +2048,7 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { item: _i, actor: _a, ...newPengasuh } = raw;
+      const newPengasuh = pickFields<any>(raw, DATA_PENGASUH_FIELDS);
       const id = generateSecureId('pgs');
       const now = new Date().toISOString();
       const itemWithoutHash = {
@@ -1638,7 +2086,7 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      const payload = pickFields<any>(rawUpdates, DATA_PENGASUH_FIELDS);
 
       const updatedWithoutHash = {
         ...existing,
@@ -1705,7 +2153,7 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { item: _i, actor: _a, ...newBayi } = raw;
+      const newBayi = pickFields<any>(raw, DATA_BAYI_FIELDS);
       const id = generateSecureId('by');
       const now = new Date().toISOString();
       const itemWithoutHash = {
@@ -1743,7 +2191,7 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      const payload = pickFields<any>(rawUpdates, DATA_BAYI_FIELDS);
 
       const updatedWithoutHash = {
         ...existing,
@@ -1801,7 +2249,15 @@ async function startServer() {
         'Jadwal Pengasuh',
         'Melihat jadwal shift tugas pengasuh dan alokasi bayi'
       );
-      res.json({ success: true, data: await db.getJadwalPengasuh() });
+      const jadwalList = await db.getJadwalPengasuh();
+      res.json({
+        success: true,
+        data: jadwalList,
+        retentionMeta: {
+          cutoffDate: getOneMonthCutoffDateStr(),
+          retentionMonths: 1,
+        },
+      });
     })
   );
 
@@ -1810,7 +2266,7 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { item: _i, actor: _a, ...newJadwal } = raw;
+      const newJadwal = pickFields<any>(raw, JADWAL_PENGASUH_FIELDS);
 
       const caregiverName = newJadwal.nama_pengasuh || newJadwal.pengasuh;
       const targetDate = newJadwal.tanggal;
@@ -1866,7 +2322,7 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      const { updates: _u, item: _i, actor: _a, ...payload } = rawUpdates;
+      const payload = pickFields<any>(rawUpdates, JADWAL_PENGASUH_FIELDS);
 
       const caregiverName = payload.nama_pengasuh || payload.pengasuh || existing.pengasuh || existing.nama_pengasuh;
       const targetDate = payload.tanggal || existing.tanggal;
@@ -1946,6 +2402,12 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const { category, id, reason } = req.body;
       const actor = await resolveActor(req);
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak mengarsipkan item secara langsung.',
+        });
+      }
       const archived = await db.archiveBoasItem(category, id, actor.name, actor.role, reason);
       if (!archived) return res.status(404).json({ error: 'Item tidak ditemukan untuk diarsipkan' });
       res.json({ success: true, data: archived });
@@ -1957,6 +2419,12 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const { id } = req.params;
       const actor = await resolveActor(req);
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak memulihkan data dari arsip BOAS.',
+        });
+      }
       const success = await db.restoreBoasItem(id, actor.name, actor.role);
       if (!success) return res.status(404).json({ error: 'Item arsip tidak ditemukan' });
       res.json({ success: true, message: 'Data berhasil dipulihkan dari arsip BOAS' });
@@ -1968,6 +2436,12 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const { id } = req.params;
       const actor = await resolveActor(req);
+      if (!isBoasAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menghapus permanen item arsip BOAS.',
+        });
+      }
       const success = await db.deleteBoasArchivedItem(id, actor.name, actor.role);
       if (!success) return res.status(404).json({ error: 'Item arsip tidak ditemukan' });
       res.json({ success: true, deletedId: id });
@@ -1989,6 +2463,12 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const { category, id, reason } = req.body;
       const actor = await resolveActor(req);
+      if (!isRuthAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin RUTH yang berhak mengarsipkan item secara langsung.',
+        });
+      }
       const archived = await db.archiveRuthItem(category, id, actor.name, actor.role, reason);
       if (!archived) return res.status(404).json({ error: 'Item tidak ditemukan untuk diarsipkan' });
       res.json({ success: true, data: archived });
@@ -2000,6 +2480,12 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const { id } = req.params;
       const actor = await resolveActor(req);
+      if (!isRuthAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin RUTH yang berhak memulihkan data dari arsip RUTH.',
+        });
+      }
       const success = await db.restoreRuthItem(id, actor.name, actor.role);
       if (!success) return res.status(404).json({ error: 'Item arsip tidak ditemukan' });
       res.json({ success: true, message: 'Data berhasil dipulihkan dari arsip RUTH' });
@@ -2011,6 +2497,12 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const { id } = req.params;
       const actor = await resolveActor(req);
+      if (!isRuthAdmin(actor)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Akses Ditolak: Hanya Admin RUTH yang berhak menghapus permanen item arsip RUTH.',
+        });
+      }
       const success = await db.deleteRuthArchivedItem(id, actor.name, actor.role);
       if (!success) return res.status(404).json({ error: 'Item arsip tidak ditemukan' });
       res.json({ success: true, deletedId: id });
@@ -2019,15 +2511,24 @@ async function startServer() {
 
   // ===================== SECURITY & AUDIT ENDPOINTS =====================
 
+  const getActorBackupScope = (actor: UserAccount): 'ALL' | 'BOAS' | 'RUTH' | null => {
+    if (actor.role === 'admin') return 'ALL';
+    if (actor.role === 'counselor_boas') return 'BOAS';
+    if (actor.role === 'counselor_ruth') return 'RUTH';
+    if (actor.permissions?.can_manage_backup) {
+      return actor.mode === 'RUTH' ? 'RUTH' : 'BOAS';
+    }
+    return null;
+  };
+
   app.get(
     '/api/security/audit-logs',
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
-      const hasAccess = actor.role === 'admin' || Boolean(actor.permissions?.can_view_audit_trail);
-      if (!hasAccess) {
+      if (actor.role !== 'admin') {
         return res.status(403).json({
           success: false,
-          error: 'Akses Ditolak: Memerlukan izin Audit Trail dari Head Admin.',
+          error: 'Akses Ditolak: Audit Trail eksklusif hanya dapat diakses oleh Head Admin.',
         });
       }
       res.json({ success: true, logs: await db.getAuditLogs() });
@@ -2037,20 +2538,45 @@ async function startServer() {
   app.get(
     '/api/security/backups',
     asyncHandler(async (req, res) => {
-      res.json({ success: true, backups: await db.getBackupsMeta() });
+      const actor = await resolveActor(req);
+      const actorScope = getActorBackupScope(actor);
+      if (!actorScope) {
+        return res.status(403).json({ success: false, error: 'Akses Ditolak: Anda tidak memiliki izin melihat cadangan database.' });
+      }
+      res.json({ success: true, backups: await db.getBackupsMeta(actorScope) });
     })
   );
 
   const handleCreateBackup = asyncHandler(async (req, res) => {
     const actor = await resolveActor(req);
-    const { passphrase } = req.body || {};
-    const { meta, packageData } = await db.createBackup(actor.name, passphrase);
+    const actorScope = getActorBackupScope(actor);
+    if (!actorScope) {
+      return res.status(403).json({ success: false, error: 'Akses Ditolak: Anda tidak memiliki izin membuat cadangan database.' });
+    }
+
+    const { passphrase, scope: rawRequestedScope } = req.body || {};
+    const requestedScope =
+      rawRequestedScope === 'BOAS' || rawRequestedScope === 'RUTH' || rawRequestedScope === 'ALL'
+        ? rawRequestedScope
+        : undefined;
+
+    if (actor.role !== 'admin' && requestedScope && requestedScope !== actorScope) {
+      return res.status(403).json({
+        success: false,
+        error: `Akses Ditolak: Akun ${actorScope} hanya dapat membuat dan mengunduh cadangan database ${actorScope}. Hanya Head Admin yang dapat mengunduh gabungan BOAS & RUTH.`,
+      });
+    }
+
+    const effectiveScope: 'ALL' | 'BOAS' | 'RUTH' =
+      actor.role === 'admin' ? requestedScope || 'ALL' : actorScope;
+
+    const { meta, packageData } = await db.createBackup(actor.name, passphrase, effectiveScope);
     await db.recordAuditLog(
       actor.name,
       actor.role,
       'BACKUP_CREATE',
       'Database Backup',
-      `Encrypted Database Backup dibuat: ${meta.filename} (${meta.id})`
+      `Encrypted Database Backup (${effectiveScope}) dibuat: ${meta.filename} (${meta.id})`
     );
     res.status(201).json({
       success: true,
@@ -2071,9 +2597,17 @@ async function startServer() {
   app.get(
     ['/api/security/backup/download', '/api/security/backups/:id/download'],
     asyncHandler(async (req, res) => {
-      const found = await db.getBackupById(req.params.id);
+      const actor = await resolveActor(req);
+      const actorScope = getActorBackupScope(actor);
+      if (!actorScope) {
+        return res.status(403).json({ success: false, error: 'Akses Ditolak: Anda tidak memiliki izin mengunduh cadangan database.' });
+      }
+      const found = await db.getBackupById(req.params.id, actorScope);
       if (!found) {
-        return res.status(404).json({ success: false, error: 'File cadangan backup tidak ditemukan.' });
+        return res.status(404).json({
+          success: false,
+          error: `File cadangan backup ${actorScope === 'ALL' ? '' : actorScope + ' '}tidak ditemukan atau berada di luar wewenang akun Anda.`,
+        });
       }
       const downloadPayload = {
         meta: found.meta,
@@ -2086,29 +2620,34 @@ async function startServer() {
   );
 
   const handleRestoreBackup = asyncHandler(async (req, res) => {
+    const actor = await resolveActor(req);
+    const actorScope = getActorBackupScope(actor);
+    if (!actorScope) {
+      return res.status(403).json({ success: false, error: 'Akses Ditolak: Anda tidak memiliki izin memulihkan database.' });
+    }
     const { passphrase, encryptedData, id: bodyId } = req.body || {};
     let id = req.params.id || bodyId || encryptedData;
     if (!id) {
-      const backups = await db.getBackupsMeta();
+      const backups = await db.getBackupsMeta(actorScope);
       id = backups[0]?.id || '';
     }
-    const actor = await resolveActor(req);
     try {
       if (!id) {
         return res.status(400).json({ success: false, error: 'Tidak ada data cadangan yang tersedia untuk dipulihkan.' });
       }
-      const result = await db.restoreBackup(id, passphrase);
+      const result = await db.restoreBackup(id, passphrase, actorScope);
       const backupIdentifier = typeof id === 'string' ? id : 'snapshot-upload';
       await db.recordAuditLog(
         actor.name,
         actor.role,
         'BACKUP_RESTORE',
         'Database Backup',
-        `Database berhasil di-restore dari backup ${backupIdentifier} (${result.recordsCount} records dipulihkan)`
+        `Database (${result.scope}) berhasil di-restore dari backup ${backupIdentifier} (${result.recordsCount} records dipulihkan)`
       );
-      res.json({ success: true, message: `Database berhasil dipulihkan (${result.recordsCount} rekaman data).`, result });
+      res.json({ success: true, message: `Database (${result.scope}) berhasil dipulihkan (${result.recordsCount} rekaman data).`, result });
     } catch (err: any) {
-      res.status(400).json({ success: false, error: err.message || 'Gagal memulihkan database' });
+      const status = String(err?.message || '').startsWith('Akses Ditolak') ? 403 : 400;
+      res.status(status).json({ success: false, error: err.message || 'Gagal memulihkan database' });
     }
   });
   app.post('/api/security/restore', handleRestoreBackup);
@@ -2118,6 +2657,13 @@ async function startServer() {
     '/api/security/verify-integrity',
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
+      const actorScope = getActorBackupScope(actor);
+      if (!actorScope) {
+        return res.status(403).json({ success: false, error: 'Akses Ditolak.' });
+      }
+      const includeBoas = actorScope === 'ALL' || actorScope === 'BOAS';
+      const includeRuth = actorScope === 'ALL' || actorScope === 'RUTH';
+
       const [
         penjadwalanKlien,
         calonKonselor,
@@ -2128,14 +2674,14 @@ async function startServer() {
         jadwalPengasuh,
         daftarKonselor,
       ] = await Promise.all([
-        db.getPenjadwalanKlien(),
-        db.getCalonKonselor(),
-        db.getLaporanSesiKonseling(),
-        db.getFormulirKlien(),
-        db.getDataPengasuh(),
-        db.getDataBayi(),
-        db.getJadwalPengasuh(),
-        db.getDaftarKonselor(),
+        includeBoas ? db.getPenjadwalanKlien() : Promise.resolve([]),
+        includeBoas ? db.getCalonKonselor() : Promise.resolve([]),
+        includeBoas ? db.getLaporanSesiKonseling() : Promise.resolve([]),
+        includeBoas ? db.getFormulirKlien() : Promise.resolve([]),
+        includeRuth ? db.getDataPengasuh() : Promise.resolve([]),
+        includeRuth ? db.getDataBayi() : Promise.resolve([]),
+        includeRuth ? db.getJadwalPengasuh() : Promise.resolve([]),
+        includeBoas ? db.getDaftarKonselor() : Promise.resolve([]),
       ]);
 
       const results = {
@@ -2168,11 +2714,12 @@ async function startServer() {
         actor.role,
         'READ',
         'Database Backup',
-        `Audit Integritas Data Kriptografis: ${totalValid}/${allChecked.length} records verified SHA-256 HMAC.`
+        `Audit Integritas Data Kriptografis (${actorScope}): ${totalValid}/${allChecked.length} records verified SHA-256 HMAC.`
       );
 
       res.json({
         success: !isCompromised,
+        scope: actorScope,
         timestamp: new Date().toISOString(),
         totalChecked: allChecked.length,
         totalValid,
@@ -2187,7 +2734,9 @@ async function startServer() {
     console.error('[EXPRESS ERROR]', err);
     res.status(500).json({
       success: false,
-      error: err?.message || 'Terjadi kesalahan internal pada server.',
+      error: process.env.NODE_ENV === 'production'
+        ? 'Terjadi kesalahan internal pada server.'
+        : err?.message || 'Terjadi kesalahan internal pada server.',
     });
   });
 
@@ -2213,7 +2762,16 @@ async function startServer() {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 
+  // Periodic background auto-cleanup for RUTH schedules outdated >= 1 month
+  const ruthCleanupInterval = setInterval(() => {
+    void db.purgeOutdatedRuthJadwal().catch((err) => {
+      console.error('[RUTH AUTO-CLEANUP ERROR]', err?.message || err);
+    });
+  }, 6 * 60 * 60 * 1000);
+  ruthCleanupInterval.unref();
+
   const shutdown = async () => {
+    clearInterval(ruthCleanupInterval);
     server.close();
     await db.close();
     process.exit(0);

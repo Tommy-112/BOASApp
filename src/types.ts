@@ -92,7 +92,7 @@ export interface PasswordResetRequest {
   username: string;
   nama?: string;
   email?: string;
-  mode: 'BOAS' | 'RUTH' | 'ALL';
+  mode: 'BOAS' | 'RUTH' | 'HEAD_ADMIN' | 'ALL';
   status: 'Menunggu Reset' | 'Selesai';
   catatan?: string;
   created_at: string;
@@ -397,6 +397,7 @@ export interface EncryptedBackupMeta {
   filename: string;
   timestamp: string;
   created_by: string;
+  scope?: 'ALL' | 'BOAS' | 'RUTH';
   encryption_algorithm: string; // 'AES-256-GCM'
   sha256_checksum: string;
   records_count: number;

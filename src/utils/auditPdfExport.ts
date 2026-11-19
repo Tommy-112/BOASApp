@@ -1,21 +1,27 @@
 import jsPDF from 'jspdf';
-import { AuditLog } from '../types';
+import { AppMode, AuditLog } from '../types';
+import { drawOfficialLetterhead, getInstitutionName, loadHeaderImage } from './pdfHeader';
 
 export interface AuditPdfExportOptions {
   logs: AuditLog[];
+  module?: AppMode;
   title?: string;
   periodLabel: string;
   downloadedBy?: string;
   downloadedRole?: string;
 }
 
-export function exportAuditLogsToPdf({
+export async function exportAuditLogsToPdf({
   logs,
+  module = 'BOAS',
   title = 'LAPORAN AUDIT TRAIL & LOG KEAMANAN SISTEM',
   periodLabel,
   downloadedBy = 'Administrator',
   downloadedRole = 'admin',
-}: AuditPdfExportOptions): void {
+}: AuditPdfExportOptions): Promise<void> {
+  const headerImg = await loadHeaderImage(module);
+  const institutionName = getInstitutionName(module);
+
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -32,53 +38,26 @@ export function exportAuditLogsToPdf({
     (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
   );
 
-  let currentY = margin;
+  let currentY = 8;
 
   // =========================================================================
-  // KOP SURAT AREA (INTENTIONALLY EMPTY AS REQUESTED)
+  // KOP SURAT RESMI YAYASAN
   // =========================================================================
-  const drawEmptyKopSuratArea = (isFirstPage: boolean) => {
+  const drawKopSuratHeader = (isFirstPage: boolean) => {
     if (isFirstPage) {
-      // Reserved space for official letterhead (30mm height)
-      const kopHeight = 28;
-      
-      // Light dashed boundary to visually delineate the reserved KOP surat area
-      doc.setDrawColor(210, 215, 225);
-      doc.setLineDashPattern([2, 2], 0);
-      doc.setLineWidth(0.3);
-      doc.roundedRect(margin, currentY, contentWidth, kopHeight, 2, 2, 'S');
-      
-      // Subtle watermark text explaining empty KOP Surat area
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(8);
-      doc.setTextColor(160, 165, 180);
-      doc.text(
-        '[ AREA KOP SURAT RESMI YAYASAN • DIKOSONGKAN UNTUK SURAT RESMI / PRE-PRINTED LETTERHEAD ]',
-        pageWidth / 2,
-        currentY + kopHeight / 2 + 2.5,
-        { align: 'center' }
-      );
-
-      // Reset dash pattern
-      doc.setLineDashPattern([], 0);
-      currentY += kopHeight + 4;
-
-      // Elegant double divider line below KOP area
-      doc.setDrawColor(62, 15, 141); // #3E0F8D
-      doc.setLineWidth(0.8);
-      doc.line(margin, currentY, pageWidth - margin, currentY);
-
-      doc.setDrawColor(195, 154, 38); // Gold accent
-      doc.setLineWidth(0.3);
-      doc.line(margin, currentY + 1.2, pageWidth - margin, currentY + 1.2);
-
-      currentY += 6;
+      currentY = drawOfficialLetterhead(doc, headerImg, {
+        module,
+        margin,
+        contentWidth,
+        startY: currentY,
+        maxHeight: 48,
+      });
     } else {
       // Subsequent pages get a clean minimal header
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
       doc.setTextColor(62, 15, 141);
-      doc.text('SISTEM INFORMASI TERPADU BOAS & RUTH • AUDIT TRAIL', margin, currentY + 3);
+      doc.text(`${institutionName.toUpperCase()} • AUDIT TRAIL`, margin, currentY + 3);
 
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(120, 120, 120);
@@ -93,7 +72,7 @@ export function exportAuditLogsToPdf({
   };
 
   // Draw Page 1 KOP Surat
-  drawEmptyKopSuratArea(true);
+  drawKopSuratHeader(true);
 
   // =========================================================================
   // DOCUMENT TITLE & PERIOD
@@ -222,7 +201,7 @@ export function exportAuditLogsToPdf({
       if (currentY + rowHeight > pageHeight - margin - 12) {
         doc.addPage();
         currentY = margin;
-        drawEmptyKopSuratArea(false);
+        drawKopSuratHeader(false);
         drawTableHeader();
       }
 
@@ -321,7 +300,7 @@ export function exportAuditLogsToPdf({
     doc.setFontSize(7);
     doc.setTextColor(140, 140, 140);
     doc.text(
-      'Dokumen Resmi & Rahasia • Sistem Informasi Terpadu Yayasan BOAS & RUTH • Log Audit Terverifikasi',
+      `Dokumen Resmi & Rahasia • ${institutionName} • Log Audit Terverifikasi`,
       margin,
       footerY
     );

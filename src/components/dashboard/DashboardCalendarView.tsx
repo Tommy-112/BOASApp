@@ -28,7 +28,9 @@ import {
   ExternalLink,
   RefreshCw,
   Check,
-  MessageCircle
+  MessageCircle,
+  Download,
+  FileSpreadsheet
 } from 'lucide-react';
 import { KirimJadwalWAModal } from '../ruth/KirimJadwalWAModal';
 import {
@@ -58,9 +60,14 @@ import {
   formatMinutesToHHMM,
   calculateShiftDurationHours,
   computePengasuhHoursSummary,
-  computeCaregiverWeeklyWorkDays
+  computeCaregiverWeeklyWorkDays,
+  getExpiringRuthScheduleWeeks
 } from '../../utils/shiftCoverage';
-import { maskPHI } from '../../utils/formatters';
+import {
+  exportRuthWeeklyScheduleToPdf,
+  exportRuthWeeklyScheduleToCsv
+} from '../../utils/ruthScheduleExport';
+import { formatDate, maskPHI } from '../../utils/formatters';
 
 interface DashboardCalendarViewProps {
   appMode: AppMode;
@@ -271,6 +278,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
   // Week calculations for RUTH (24-Hour Full Coverage Check)
   const weekDateStrings = weekDays.map((d) => formatDateISO(d));
   const weekShifts = jadwalPengasuh.filter((j) => weekDateStrings.includes(j.tanggal));
+  const expiringRuthWeeks = appMode === 'RUTH' ? getExpiringRuthScheduleWeeks(jadwalPengasuh || []) : [];
 
   // Active babies (status 'Tinggal Di Yayasan' or undefined)
   const activeBabies = dataBayi.filter((b) => b.status === 'Tinggal Di Yayasan' || !b.status);
@@ -509,6 +517,11 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
         setGoogleSyncFeedback({
           type: 'success',
           message: `Berhasil terhubung ke Google Calendar dengan email ${res.user.email}!`,
+        });
+      } else {
+        setGoogleSyncFeedback({
+          type: 'error',
+          message: 'Login Google dibatalkan karena jendela pop-up ditutup sebelum selesai.',
         });
       }
     } catch (err: any) {
@@ -1296,6 +1309,94 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
       {/* ========================================================================= */}
       {appMode === 'RUTH' && (
         <div className="space-y-4">
+          {expiringRuthWeeks.length > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 shadow-xs space-y-2.5">
+              <div className="flex items-start space-x-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xs sm:text-sm font-black text-amber-950">
+                      Pengingat Penghapusan Otomatis Jadwal RUTH (Retensi 1 Bulan)
+                    </h3>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300">
+                      {expiringRuthWeeks.length} Minggu Segera Dihapus
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-900 mt-0.5 leading-relaxed">
+                    Sistem menghapus otomatis jadwal RUTH setelah 1 bulan untuk menjaga kebersihan database. Unduh jadwal minggu di bawah ini jika masih diperlukan:
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {expiringRuthWeeks.map((week) => (
+                  <div
+                    key={week.weekStartStr}
+                    className="bg-white rounded-xl border border-amber-200 p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-extrabold text-gray-900">
+                        {formatDate(week.weekStartStr)} s/d {formatDate(week.weekEndStr)}
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-50 text-[#3E0F8D] border border-purple-200">
+                        {week.shifts.length} Shift
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200">
+                        {week.daysUntilDeletion === 0
+                          ? 'Dihapus hari ini'
+                          : `Dihapus ${week.daysUntilDeletion} hari lagi (${formatDate(week.firstDeletionDateStr)})`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const [y, m, d] = week.weekStartStr.split('-').map(Number);
+                          setCurrentDate(new Date(y, m - 1, d));
+                        }}
+                        className="px-2 py-1 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Lihat Minggu
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void exportRuthWeeklyScheduleToPdf({
+                            shifts: week.shifts,
+                            weekStartStr: week.weekStartStr,
+                            weekEndStr: week.weekEndStr,
+                            downloadedBy: currentUser?.name || currentUser?.username || 'Admin RUTH',
+                            downloadedRole: currentUser?.role || 'counselor_ruth',
+                            isMaskedPHI,
+                            retentionNote: `Diunduh sebelum penghapusan otomatis retensi 1 bulan (${formatDate(week.firstDeletionDateStr)})`,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#3E0F8D] hover:bg-[#28095E] text-white text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-[#E4DA72]" />
+                        <span>Unduh PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportRuthWeeklyScheduleToCsv({
+                            shifts: week.shifts,
+                            weekStartStr: week.weekStartStr,
+                            weekEndStr: week.weekEndStr,
+                            isMaskedPHI,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-3 h-3 text-emerald-700" />
+                        <span>CSV</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Controls Bar */}
           <div className="bg-white rounded-2xl shadow-xs border border-purple-100 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center space-x-3">
@@ -1363,6 +1464,27 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                   </span>
                 </button>
               )}
+
+              {/* Download Weekly Schedule PDF Button */}
+              <button
+                type="button"
+                disabled={weekShifts.length === 0}
+                onClick={() =>
+                  void exportRuthWeeklyScheduleToPdf({
+                    shifts: weekShifts,
+                    weekStartStr: weekDateStrings[0] || '',
+                    weekEndStr: weekDateStrings[6] || '',
+                    downloadedBy: currentUser?.name || currentUser?.username || 'Admin RUTH',
+                    downloadedRole: currentUser?.role || 'counselor_ruth',
+                    isMaskedPHI,
+                  })
+                }
+                className="px-2.5 py-1 text-xs font-bold rounded-lg border border-purple-200 bg-purple-50 text-[#3E0F8D] hover:bg-purple-100 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                title="Unduh Jadwal Shift Mingguan (PDF)"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Unduh PDF</span>
+              </button>
 
               {/* WhatsApp Weekly Rundown Button */}
               <button

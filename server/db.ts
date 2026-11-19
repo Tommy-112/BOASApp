@@ -18,6 +18,7 @@ import {
   PasswordResetRequest,
 } from '../src/types.ts';
 import { generateSqlDdlSchema } from '../src/schema/dbdiagram.ts';
+import { getOneMonthCutoffDateStr } from '../src/utils/shiftCoverage.ts';
 import {
   computeRecordHash,
   encryptDatabaseSnapshot,
@@ -231,8 +232,19 @@ function mapAccountRow(row: any): UserAccount {
 
 class DatabaseStore {
   private initialized = false;
+  private initPromise: Promise<void> | null = null;
 
   public async init(): Promise<void> {
+    if (this.initialized) return;
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = this._doInit().catch((err) => {
+      this.initPromise = null;
+      throw err;
+    });
+    return this.initPromise;
+  }
+
+  private async _doInit(): Promise<void> {
     if (this.initialized) return;
 
     const { rows: schemaCheck } = await pool.query(
@@ -286,6 +298,8 @@ class DatabaseStore {
       }
     }
 
+    await pool.query(`ALTER TABLE database_backups ADD COLUMN IF NOT EXISTS scope VARCHAR(20) DEFAULT 'ALL'`);
+
     // Seed initial preset accounts ONLY if account table is completely empty
     const { rows: countRows } = await pool.query('SELECT COUNT(*)::int AS cnt FROM account');
     if ((countRows[0]?.cnt ?? 0) === 0) {
@@ -313,8 +327,133 @@ class DatabaseStore {
       console.log('[DB] Seeded initial system accounts into PostgreSQL.');
     }
 
+    await this.ensureAccountCounselorLinks();
+    await this.purgeOutdatedRuthJadwal();
+
     this.initialized = true;
     console.log('[DB] Connected and initialized PostgreSQL persistence.');
+  }
+
+  public async ensureAccountCounselorLinks(): Promise<void> {
+    const counselorRoles = new Set<string>(['admin', 'counselor_boas', 'boas_counselor', 'counselor']);
+    const nonCounselorRoles = ['counselor_ruth', 'ruth_coordinator', 'security_auditor'];
+
+    const { rows: statusRows } = await pool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM account a
+          WHERE a.role IN ('admin', 'counselor_boas', 'boas_counselor', 'counselor')
+            AND NOT EXISTS (SELECT 1 FROM counselor c WHERE c.account_id = a.id)) AS unlinked,
+         (SELECT COUNT(*)::int FROM counselor c
+          JOIN account a ON c.account_id = a.id
+          WHERE a.role = ANY($1::text[])) AS non_counselor_linked`,
+      [nonCounselorRoles]
+    );
+
+    const nonCounselorCount = statusRows[0]?.non_counselor_linked ?? 0;
+    if (nonCounselorCount > 0) {
+      await pool.query(
+        `DELETE FROM counselor
+         WHERE account_id IN (
+           SELECT id FROM account WHERE role = ANY($1::text[])
+         )`,
+        [nonCounselorRoles]
+      );
+    }
+
+    if ((statusRows[0]?.unlinked ?? 0) === 0) return;
+
+    const [accounts, counselors, archived] = await Promise.all([
+      this.getUsers(),
+      this.getDaftarKonselor(),
+      this.getArsip('BOAS'),
+    ]);
+
+    const cleanName = (s?: string) =>
+      String(s || '')
+        .replace(/^(kak|ibu|bapak|bp|ibu)\s+/i, '')
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .toLowerCase();
+
+    const defaultPosisiForRole = (acc: UserAccount): string => {
+      switch (acc.role) {
+        case 'admin':
+          return 'Head Admin & Konselor';
+        case 'counselor_boas':
+          return 'Admin BOAS & Konselor';
+        case 'boas_counselor':
+        case 'counselor':
+        default:
+          return 'Konselor BOAS';
+      }
+    };
+
+    const assignedCounselorIds = new Set(
+      counselors.filter((c) => c.account_id).map((c) => c.id)
+    );
+
+    for (const acc of accounts) {
+      if (!counselorRoles.has(acc.role)) continue;
+
+      const alreadyLinked = counselors.some(
+        (c) => c.account_id && String(c.account_id) === String(acc.id)
+      );
+      if (alreadyLinked) continue;
+
+      const isArchivedForAccount = archived.some(
+        (a) =>
+          a.category === 'Daftar Konselor' &&
+          a.data?.account_id &&
+          String(a.data.account_id) === String(acc.id)
+      );
+      if (isArchivedForAccount) continue;
+
+      const accEmail = (acc.email || '').trim().toLowerCase();
+      const accClean = cleanName(acc.name || acc.username);
+
+      const unlinkedMatch = counselors.find((c) => {
+        if (c.account_id || assignedCounselorIds.has(c.id)) return false;
+        if (accEmail && c.email && c.email.trim().toLowerCase() === accEmail) return true;
+        const cClean = cleanName(c.nama);
+        return Boolean(accClean && cClean && (cClean === accClean || cClean.includes(accClean) || accClean.includes(cClean)));
+      });
+
+      const now = new Date().toISOString();
+      if (unlinkedMatch) {
+        assignedCounselorIds.add(unlinkedMatch.id);
+        const { data_hash: _h, ...rest } = unlinkedMatch;
+        const updatedWithoutHash: DaftarKonselor = {
+          ...rest,
+          account_id: acc.id,
+          updated_at: now,
+        };
+        await this.saveDaftarKonselor({
+          ...updatedWithoutHash,
+          data_hash: computeRecordHash(updatedWithoutHash as any),
+        });
+      } else {
+        const newWithoutHash: DaftarKonselor = {
+          id: `dk-acc-${acc.id}`,
+          account_id: acc.id,
+          nama: acc.name || acc.username,
+          nama_lengkap: acc.name || acc.username,
+          kelamin: 'P',
+          no_wa: '',
+          email: acc.email || '',
+          alamat: '',
+          posisi: defaultPosisiForRole(acc),
+          keahlian_spesialisasi: '',
+          status_aktif: 'Aktif',
+          status_aktif_bool: true,
+          tgl_diterima: (acc.created_at || now).slice(0, 10),
+          created_at: acc.created_at || now,
+          updated_at: now,
+        };
+        await this.saveDaftarKonselor({
+          ...newWithoutHash,
+          data_hash: computeRecordHash(newWithoutHash as any),
+        });
+      }
+    }
   }
 
   public async close(): Promise<void> {
@@ -1191,7 +1330,29 @@ class DatabaseStore {
 
   // ===================== RUTH: JADWAL PENGASUH =====================
 
+  public async purgeOutdatedRuthJadwal(referenceDate: Date = new Date()): Promise<{ deletedCount: number; cutoffDate: string }> {
+    const cutoffDate = getOneMonthCutoffDateStr(referenceDate);
+    const { rows } = await pool.query(
+      `DELETE FROM ruth_jadwal WHERE tanggal <= $1 RETURNING id, pengasuh, nama_pengasuh, tanggal`,
+      [cutoffDate]
+    );
+
+    if (rows.length > 0) {
+      await this.recordAuditLog(
+        'Sistem Auto-Cleanup',
+        'admin',
+        'DELETE',
+        'Jadwal Pengasuh',
+        `Penghapusan otomatis ${rows.length} jadwal shift RUTH yang telah kedaluwarsa >= 1 bulan (tanggal <= ${cutoffDate}) untuk menjaga kebersihan database.`
+      );
+      console.log(`[RUTH AUTO-CLEANUP] Deleted ${rows.length} outdated schedule(s) with tanggal <= ${cutoffDate}.`);
+    }
+
+    return { deletedCount: rows.length, cutoffDate };
+  }
+
   public async getJadwalPengasuh(): Promise<JadwalPengasuh[]> {
+    await this.purgeOutdatedRuthJadwal();
     const { rows } = await pool.query('SELECT * FROM ruth_jadwal ORDER BY created_at DESC');
     return rows.map((r) => hydrateRaw<JadwalPengasuh>(r));
   }
@@ -1650,16 +1811,20 @@ class DatabaseStore {
 
   // ===================== BACKUP & RESTORE =====================
 
-  public async getBackupsMeta(): Promise<EncryptedBackupMeta[]> {
-    const { rows } = await pool.query(
-      `SELECT id, filename, timestamp, created_by, encryption_algorithm, sha256_checksum, records_count, size_bytes
-       FROM database_backups ORDER BY timestamp DESC`
-    );
+  public async getBackupsMeta(scopeFilter: 'ALL' | 'BOAS' | 'RUTH' = 'ALL'): Promise<EncryptedBackupMeta[]> {
+    const query =
+      scopeFilter === 'ALL'
+        ? `SELECT id, filename, timestamp, created_by, COALESCE(scope, 'ALL') AS scope, encryption_algorithm, sha256_checksum, records_count, size_bytes
+           FROM database_backups ORDER BY timestamp DESC`
+        : `SELECT id, filename, timestamp, created_by, COALESCE(scope, 'ALL') AS scope, encryption_algorithm, sha256_checksum, records_count, size_bytes
+           FROM database_backups WHERE COALESCE(scope, 'ALL') = $1 ORDER BY timestamp DESC`;
+    const { rows } = await pool.query(query, scopeFilter === 'ALL' ? [] : [scopeFilter]);
     return rows.map((r) => ({
       id: r.id,
       filename: r.filename,
       timestamp: r.timestamp instanceof Date ? r.timestamp.toISOString() : toStr(r.timestamp),
       created_by: r.created_by,
+      scope: (r.scope === 'BOAS' || r.scope === 'RUTH' ? r.scope : 'ALL') as 'ALL' | 'BOAS' | 'RUTH',
       encryption_algorithm: r.encryption_algorithm || 'AES-256-GCM',
       sha256_checksum: r.sha256_checksum,
       records_count: Number(r.records_count || 0),
@@ -1667,19 +1832,34 @@ class DatabaseStore {
     }));
   }
 
-  public async getBackupById(id?: string): Promise<{ meta: EncryptedBackupMeta; packageData: any } | null> {
-    const query = id
-      ? `SELECT * FROM database_backups WHERE id = $1 LIMIT 1`
-      : `SELECT * FROM database_backups ORDER BY timestamp DESC LIMIT 1`;
-    const { rows } = await pool.query(query, id ? [id] : []);
-    const row = rows[0] || (id ? (await pool.query(`SELECT * FROM database_backups ORDER BY timestamp DESC LIMIT 1`)).rows[0] : null);
+  public async getBackupById(
+    id?: string,
+    scopeFilter: 'ALL' | 'BOAS' | 'RUTH' = 'ALL'
+  ): Promise<{ meta: EncryptedBackupMeta; packageData: any } | null> {
+    let rows: any[];
+    if (id) {
+      const res =
+        scopeFilter === 'ALL'
+          ? await pool.query(`SELECT * FROM database_backups WHERE id = $1 LIMIT 1`, [id])
+          : await pool.query(`SELECT * FROM database_backups WHERE id = $1 AND COALESCE(scope, 'ALL') = $2 LIMIT 1`, [id, scopeFilter]);
+      rows = res.rows;
+    } else {
+      const res =
+        scopeFilter === 'ALL'
+          ? await pool.query(`SELECT * FROM database_backups ORDER BY timestamp DESC LIMIT 1`)
+          : await pool.query(`SELECT * FROM database_backups WHERE COALESCE(scope, 'ALL') = $1 ORDER BY timestamp DESC LIMIT 1`, [scopeFilter]);
+      rows = res.rows;
+    }
+    const row = rows[0];
     if (!row) return null;
+    const rowScope = (row.scope === 'BOAS' || row.scope === 'RUTH' ? row.scope : 'ALL') as 'ALL' | 'BOAS' | 'RUTH';
     return {
       meta: {
         id: row.id,
         filename: row.filename,
         timestamp: row.timestamp instanceof Date ? row.timestamp.toISOString() : toStr(row.timestamp),
         created_by: row.created_by,
+        scope: rowScope,
         encryption_algorithm: row.encryption_algorithm || 'AES-256-GCM',
         sha256_checksum: row.sha256_checksum,
         records_count: Number(row.records_count || 0),
@@ -1689,7 +1869,10 @@ class DatabaseStore {
     };
   }
 
-  public async createBackup(createdBy: string, passphrase?: string) {
+  public async createBackup(createdBy: string, passphrase?: string, scope: 'ALL' | 'BOAS' | 'RUTH' = 'ALL') {
+    const includeBoas = scope === 'ALL' || scope === 'BOAS';
+    const includeRuth = scope === 'ALL' || scope === 'RUTH';
+
     const [
       penjadwalanKlien,
       calonKonselor,
@@ -1702,38 +1885,50 @@ class DatabaseStore {
       dataBayi,
       jadwalPengasuh,
       arsipRuth,
-      users,
+      allUsers,
     ] = await Promise.all([
-      this.getPenjadwalanKlien(),
-      this.getCalonKonselor(),
-      this.getDaftarKonselor(),
-      this.getFoldersKlien(),
-      this.getLaporanSesiKonseling(),
-      this.getFormulirKlien(),
-      this.getArsip('BOAS'),
-      this.getDataPengasuh(),
-      this.getDataBayi(),
-      this.getJadwalPengasuh(),
-      this.getArsip('RUTH'),
+      includeBoas ? this.getPenjadwalanKlien() : Promise.resolve([]),
+      includeBoas ? this.getCalonKonselor() : Promise.resolve([]),
+      includeBoas ? this.getDaftarKonselor() : Promise.resolve([]),
+      includeBoas ? this.getFoldersKlien() : Promise.resolve([]),
+      includeBoas ? this.getLaporanSesiKonseling() : Promise.resolve([]),
+      includeBoas ? this.getFormulirKlien() : Promise.resolve([]),
+      includeBoas ? this.getArsip('BOAS') : Promise.resolve([]),
+      includeRuth ? this.getDataPengasuh() : Promise.resolve([]),
+      includeRuth ? this.getDataBayi() : Promise.resolve([]),
+      includeRuth ? this.getJadwalPengasuh() : Promise.resolve([]),
+      includeRuth ? this.getArsip('RUTH') : Promise.resolve([]),
       this.getSafeUsers(),
     ]);
 
-    const fullSnapshot = {
+    const users =
+      scope === 'ALL'
+        ? allUsers
+        : allUsers.filter((u) => u.mode === scope);
+
+    const fullSnapshot: Record<string, any> = {
       exportedAt: new Date().toISOString(),
       version: '2.5.0-secure',
-      penjadwalanKlien,
-      calonKonselor,
-      daftarKonselor,
-      foldersKlien,
-      laporanSesiKonseling,
-      formulirKlien,
-      arsipBoas,
-      dataPengasuh,
-      dataBayi,
-      jadwalPengasuh,
-      arsipRuth,
+      scope,
       users,
     };
+
+    if (includeBoas) {
+      fullSnapshot.penjadwalanKlien = penjadwalanKlien;
+      fullSnapshot.calonKonselor = calonKonselor;
+      fullSnapshot.daftarKonselor = daftarKonselor;
+      fullSnapshot.foldersKlien = foldersKlien;
+      fullSnapshot.laporanSesiKonseling = laporanSesiKonseling;
+      fullSnapshot.formulirKlien = formulirKlien;
+      fullSnapshot.arsipBoas = arsipBoas;
+    }
+
+    if (includeRuth) {
+      fullSnapshot.dataPengasuh = dataPengasuh;
+      fullSnapshot.dataBayi = dataBayi;
+      fullSnapshot.jadwalPengasuh = jadwalPengasuh;
+      fullSnapshot.arsipRuth = arsipRuth;
+    }
 
     const packageData = encryptDatabaseSnapshot(fullSnapshot, passphrase);
     const totalRecords =
@@ -1749,11 +1944,13 @@ class DatabaseStore {
       jadwalPengasuh.length +
       arsipRuth.length;
 
+    const scopeSlug = scope === 'BOAS' ? 'boas' : scope === 'RUTH' ? 'ruth' : 'boas_ruth';
     const meta: EncryptedBackupMeta = {
       id: generateSecureId('bkp'),
-      filename: `backup_boas_ruth_${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
+      filename: `backup_${scopeSlug}_${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
       timestamp: new Date().toISOString(),
       created_by: createdBy,
+      scope,
       encryption_algorithm: packageData.algorithm,
       sha256_checksum: packageData.checksum,
       records_count: totalRecords,
@@ -1761,13 +1958,14 @@ class DatabaseStore {
     };
 
     await pool.query(
-      `INSERT INTO database_backups (id, filename, timestamp, created_by, encryption_algorithm, sha256_checksum, records_count, size_bytes, package_data)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+      `INSERT INTO database_backups (id, filename, timestamp, created_by, scope, encryption_algorithm, sha256_checksum, records_count, size_bytes, package_data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,
       [
         meta.id,
         meta.filename,
         meta.timestamp,
         meta.created_by,
+        meta.scope,
         meta.encryption_algorithm,
         meta.sha256_checksum,
         meta.records_count,
@@ -1779,7 +1977,11 @@ class DatabaseStore {
     return { meta, packageData };
   }
 
-  public async restoreBackup(backupIdOrPackage: string | any, passphrase?: string) {
+  public async restoreBackup(
+    backupIdOrPackage: string | any,
+    passphrase?: string,
+    allowedScope: 'ALL' | 'BOAS' | 'RUTH' = 'ALL'
+  ) {
     let packageData: any;
     let recordsCount = 0;
 
@@ -1787,6 +1989,10 @@ class DatabaseStore {
       const { rows } = await pool.query('SELECT * FROM database_backups WHERE id = $1 LIMIT 1', [backupIdOrPackage]);
       if (!rows[0] || !rows[0].package_data) {
         throw new Error(`Backup dengan ID ${backupIdOrPackage} tidak ditemukan.`);
+      }
+      const rowScope = rows[0].scope || 'ALL';
+      if (allowedScope !== 'ALL' && rowScope !== allowedScope) {
+        throw new Error(`Akses Ditolak: Akun Anda hanya diizinkan memulihkan cadangan database ${allowedScope}.`);
       }
       packageData = rows[0].package_data;
       recordsCount = Number(rows[0].records_count || 0);
@@ -1804,6 +2010,39 @@ class DatabaseStore {
     }
 
     const decrypted = decryptDatabaseSnapshot(packageData, passphrase);
+    const hasBoasData = Boolean(
+      decrypted.penjadwalanKlien ||
+        decrypted.calonKonselor ||
+        decrypted.daftarKonselor ||
+        decrypted.foldersKlien ||
+        decrypted.laporanSesiKonseling ||
+        decrypted.formulirKlien ||
+        decrypted.arsipBoas
+    );
+    const hasRuthData = Boolean(
+      decrypted.dataPengasuh || decrypted.dataBayi || decrypted.jadwalPengasuh || decrypted.arsipRuth
+    );
+    const snapshotScope: 'ALL' | 'BOAS' | 'RUTH' =
+      decrypted.scope === 'BOAS' || decrypted.scope === 'RUTH' || decrypted.scope === 'ALL'
+        ? decrypted.scope
+        : hasBoasData && hasRuthData
+        ? 'ALL'
+        : hasRuthData
+        ? 'RUTH'
+        : hasBoasData
+        ? 'BOAS'
+        : 'ALL';
+
+    if (allowedScope === 'BOAS' && (snapshotScope !== 'BOAS' || hasRuthData)) {
+      throw new Error('Akses Ditolak: Akun BOAS hanya diizinkan memulihkan file cadangan Database BOAS.');
+    }
+    if (allowedScope === 'RUTH' && (snapshotScope !== 'RUTH' || hasBoasData)) {
+      throw new Error('Akses Ditolak: Akun RUTH hanya diizinkan memulihkan file cadangan Database RUTH.');
+    }
+
+    const restoreBoas = snapshotScope === 'ALL' || snapshotScope === 'BOAS';
+    const restoreRuth = snapshotScope === 'ALL' || snapshotScope === 'RUTH';
+
     const client = await pool.connect();
 
     try {
@@ -1811,6 +2050,7 @@ class DatabaseStore {
 
       if (Array.isArray(decrypted.users)) {
         for (const u of decrypted.users) {
+          if (allowedScope !== 'ALL' && u.mode && u.mode !== allowedScope) continue;
           const exists = await client.query(
             'SELECT 1 FROM account WHERE id = $1 OR LOWER(username) = LOWER($2) LIMIT 1',
             [u.id, u.username]
@@ -1838,29 +2078,38 @@ class DatabaseStore {
         }
       }
 
-      // Clear active entity tables in child -> parent FK order
-      await client.query('DELETE FROM client_external_counseling_history');
-      await client.query('DELETE FROM ruth_jadwal');
-      await client.query('DELETE FROM folders_klien');
-      await client.query('DELETE FROM counselor');
-      await client.query('DELETE FROM calon_counselor');
-      await client.query('DELETE FROM client_external');
-      await client.query('DELETE FROM ruth_baby');
-      await client.query('DELETE FROM ruth_babysitter');
-      await client.query('DELETE FROM arsip_records');
+      // Clear active entity tables in child -> parent FK order scoped to snapshot modules
+      if (restoreBoas) {
+        await client.query('DELETE FROM client_external_counseling_history');
+        await client.query('DELETE FROM folders_klien');
+        await client.query('DELETE FROM counselor');
+        await client.query('DELETE FROM calon_counselor');
+        await client.query('DELETE FROM client_external');
+        await client.query(`DELETE FROM arsip_records WHERE module = 'BOAS'`);
+      }
+      if (restoreRuth) {
+        await client.query('DELETE FROM ruth_jadwal');
+        await client.query('DELETE FROM ruth_baby');
+        await client.query('DELETE FROM ruth_babysitter');
+        await client.query(`DELETE FROM arsip_records WHERE module = 'RUTH'`);
+      }
 
       // Re-insert parent -> child order
-      for (const c of decrypted.calonKonselor || []) await this.saveCalonKonselor(c, client);
-      for (const dk of decrypted.daftarKonselor || []) await this.saveDaftarKonselor(dk, client);
-      for (const k of decrypted.penjadwalanKlien || []) await this.savePenjadwalanKlien(k, client);
-      for (const f of decrypted.formulirKlien || []) await this.saveFormulirKlien(f, client);
-      for (const fld of decrypted.foldersKlien || []) await this.saveFolderKlien(fld, client);
-      for (const r of decrypted.laporanSesiKonseling || []) await this.saveLaporanSesiKonseling(r, client);
-      for (const b of decrypted.dataBayi || []) await this.saveDataBayi(b, client);
-      for (const p of decrypted.dataPengasuh || []) await this.saveDataPengasuh(p, client);
-      for (const j of decrypted.jadwalPengasuh || []) await this.saveJadwalPengasuh(j, client);
-      for (const a of decrypted.arsipBoas || []) await this.insertArchive(a, client);
-      for (const a of decrypted.arsipRuth || []) await this.insertArchive(a, client);
+      if (restoreBoas) {
+        for (const c of decrypted.calonKonselor || []) await this.saveCalonKonselor(c, client);
+        for (const dk of decrypted.daftarKonselor || []) await this.saveDaftarKonselor(dk, client);
+        for (const k of decrypted.penjadwalanKlien || []) await this.savePenjadwalanKlien(k, client);
+        for (const f of decrypted.formulirKlien || []) await this.saveFormulirKlien(f, client);
+        for (const fld of decrypted.foldersKlien || []) await this.saveFolderKlien(fld, client);
+        for (const r of decrypted.laporanSesiKonseling || []) await this.saveLaporanSesiKonseling(r, client);
+        for (const a of decrypted.arsipBoas || []) await this.insertArchive(a, client);
+      }
+      if (restoreRuth) {
+        for (const b of decrypted.dataBayi || []) await this.saveDataBayi(b, client);
+        for (const p of decrypted.dataPengasuh || []) await this.saveDataPengasuh(p, client);
+        for (const j of decrypted.jadwalPengasuh || []) await this.saveJadwalPengasuh(j, client);
+        for (const a of decrypted.arsipRuth || []) await this.insertArchive(a, client);
+      }
 
       await client.query('COMMIT');
     } catch (err) {
@@ -1871,17 +2120,22 @@ class DatabaseStore {
     }
 
     const total =
-      (decrypted.penjadwalanKlien?.length || 0) +
-      (decrypted.calonKonselor?.length || 0) +
-      (decrypted.daftarKonselor?.length || 0) +
-      (decrypted.laporanSesiKonseling?.length || 0) +
-      (decrypted.formulirKlien?.length || 0) +
-      (decrypted.dataPengasuh?.length || 0) +
-      (decrypted.dataBayi?.length || 0) +
-      (decrypted.jadwalPengasuh?.length || 0);
+      (restoreBoas
+        ? (decrypted.penjadwalanKlien?.length || 0) +
+          (decrypted.calonKonselor?.length || 0) +
+          (decrypted.daftarKonselor?.length || 0) +
+          (decrypted.laporanSesiKonseling?.length || 0) +
+          (decrypted.formulirKlien?.length || 0)
+        : 0) +
+      (restoreRuth
+        ? (decrypted.dataPengasuh?.length || 0) +
+          (decrypted.dataBayi?.length || 0) +
+          (decrypted.jadwalPengasuh?.length || 0)
+        : 0);
 
     return {
       restoredAt: new Date().toISOString(),
+      scope: snapshotScope,
       recordsCount: recordsCount || total,
     };
   }

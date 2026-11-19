@@ -7,21 +7,9 @@ const GOOGLE_CLIENT_ID =
   firebaseConfig.oAuthClientId ||
   '43541590470-sqmcf6jrjp6dlfdqku38igj8031cmjj2.apps.googleusercontent.com';
 
-// Cache in memory and sessionStorage
+// Cache access token strictly in memory (never in localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
 let currentGoogleUser: User | null = null;
-
-// Try to restore from sessionStorage on page load
-try {
-  const savedToken = sessionStorage.getItem('gcal_token');
-  const savedUser = sessionStorage.getItem('gcal_user');
-  if (savedToken && savedUser) {
-    cachedAccessToken = savedToken;
-    currentGoogleUser = JSON.parse(savedUser) as User;
-  }
-} catch {
-  // Ignore sessionStorage errors
-}
 
 type AuthSuccessCallback = (user: User, token: string) => void;
 type AuthFailureCallback = () => void;
@@ -45,11 +33,22 @@ const loadGsiScript = (): Promise<void> => {
     }
     if (typeof document === 'undefined') return resolve();
 
-    const existing = document.getElementById('google-gsi-client');
+    const existing = document.getElementById('google-gsi-client') as HTMLScriptElement | null;
     if (existing) {
-      existing.addEventListener('load', () => resolve());
-      existing.addEventListener('error', (e) => reject(e));
-      return;
+      if ((existing as any).dataset?.loaded === 'true') {
+        return resolve();
+      }
+      if ((existing as any).dataset?.failed === 'true') {
+        existing.remove();
+      } else {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener(
+          'error',
+          () => reject(new Error('Gagal memuat layanan login Google.')),
+          { once: true }
+        );
+        return;
+      }
     }
 
     const script = document.createElement('script');
@@ -57,8 +56,14 @@ const loadGsiScript = (): Promise<void> => {
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Gagal memuat Google Identity Services script.'));
+    script.onload = () => {
+      script.dataset.loaded = 'true';
+      resolve();
+    };
+    script.onerror = () => {
+      script.dataset.failed = 'true';
+      reject(new Error('Gagal memuat Google Identity Services script.'));
+    };
     document.head.appendChild(script);
   });
 };
@@ -70,13 +75,13 @@ export const initGoogleCalendarAuth = (
   const listener = { onAuthSuccess, onAuthFailure };
   listeners.add(listener);
 
-  // If already authenticated in memory/session, notify immediately
+  // If already authenticated in memory, notify immediately
   if (currentGoogleUser && cachedAccessToken) {
     if (onAuthSuccess) onAuthSuccess(currentGoogleUser, cachedAccessToken);
   }
 
   // Pre-load GSI script in background
-  loadGsiScript().catch((err) => console.warn('GSI Script preload notice:', err));
+  loadGsiScript().catch(() => {});
 
   return () => {
     listeners.delete(listener);
@@ -94,18 +99,25 @@ export const signInWithGoogleCalendar = async (): Promise<{
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false;
     try {
       const tokenClient = (window as any).google.accounts.oauth2.initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
         scope: 'https://www.googleapis.com/auth/calendar.events email profile openid',
         callback: async (tokenResponse: any) => {
+          if (settled) return;
+          settled = true;
+
           if (tokenResponse.error) {
+            if (tokenResponse.error === 'popup_closed' || tokenResponse.error === 'user_cancelled') {
+              return resolve(null);
+            }
             let friendlyMessage = 'Gagal memperoleh izin Google Calendar.';
             if (tokenResponse.error === 'access_denied') {
               friendlyMessage =
-                'Akses Ditolak (Error 403): Email akun Google Anda belum terdaftar sebagai "Test User" di Google Cloud Console pada project BOASapp, atau izin dibatalkan.';
+                'Akses Ditolak (Error 403): Email akun Google Anda belum terdaftar sebagai "Test User" di Google Cloud Console atau izin dibatalkan.';
             } else if (tokenResponse.error === 'popup_blocked_by_browser') {
-              friendlyMessage = 'Jendela pop-up login Google diblokir oleh browser Anda. Harap izinkan pop-up peramban.';
+              friendlyMessage = 'Jendela pop-up login Google diblokir oleh browser Anda. Harap izinkan pop-up untuk situs ini.';
             }
             const err = new Error(friendlyMessage);
             (err as any).originalError = tokenResponse;
@@ -114,9 +126,6 @@ export const signInWithGoogleCalendar = async (): Promise<{
 
           const token = tokenResponse.access_token;
           cachedAccessToken = token;
-          try {
-            sessionStorage.setItem('gcal_token', token);
-          } catch {}
 
           // Fetch user profile info
           try {
@@ -132,10 +141,6 @@ export const signInWithGoogleCalendar = async (): Promise<{
             } as unknown as User;
 
             currentGoogleUser = googleUser;
-            try {
-              sessionStorage.setItem('gcal_user', JSON.stringify(googleUser));
-            } catch {}
-
             notifyAuthListeners(googleUser, token);
             resolve({ user: googleUser, accessToken: token });
           } catch {
@@ -152,13 +157,28 @@ export const signInWithGoogleCalendar = async (): Promise<{
           }
         },
         error_callback: (err: any) => {
-          reject(new Error(err?.message || 'Jendela login Google ditutup atau diblokir.'));
+          if (settled) return;
+          settled = true;
+
+          // User manually closed the popup window — treat as clean cancellation
+          if (err?.type === 'popup_closed') {
+            return resolve(null);
+          }
+          if (err?.type === 'popup_failed_to_open') {
+            return reject(
+              new Error('Jendela pop-up login Google diblokir oleh browser. Harap izinkan pop-up dan coba lagi.')
+            );
+          }
+          reject(new Error(err?.message || 'Gagal membuka jendela otorisasi Google.'));
         },
       });
 
       tokenClient.requestAccessToken({ prompt: 'consent' });
     } catch (err: any) {
-      reject(err);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
     }
   });
 };
@@ -175,16 +195,12 @@ export const signOutGoogleCalendar = async (): Promise<void> => {
   if (cachedAccessToken && typeof window !== 'undefined' && (window as any).google?.accounts?.oauth2) {
     try {
       (window as any).google.accounts.oauth2.revoke(cachedAccessToken, () => {});
-    } catch (e) {
-      console.warn('Google token revoke warning:', e);
+    } catch {
+      // Ignore revoke errors on expired tokens
     }
   }
   cachedAccessToken = null;
   currentGoogleUser = null;
-  try {
-    sessionStorage.removeItem('gcal_token');
-    sessionStorage.removeItem('gcal_user');
-  } catch {}
   notifyAuthListeners(null, null);
 };
 
