@@ -20,13 +20,15 @@ import {
   FileDown,
   Download,
   Sparkles,
-  Lock
+  Lock,
+  Users
 } from 'lucide-react';
 import { LaporanSesiKonseling, FolderKlien, PenjadwalanKlien, DaftarKonselor, UserAccount } from '../../types';
 import { formatDate, maskPHI } from '../../utils/formatters';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { exportLogbookToPdf } from '../../utils/pdfExport';
+import { logExportAudit } from '../../utils/authFetch';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface LaporanSesiKonselingViewProps {
@@ -36,6 +38,7 @@ interface LaporanSesiKonselingViewProps {
   daftarKonselor?: DaftarKonselor[];
   currentUser?: UserAccount;
   onAddFolder?: (folder: Omit<FolderKlien, 'id' | 'created_at' | 'updated_at'>) => Promise<void>;
+  onEditFolder?: (folderId: string, updates: Partial<FolderKlien>) => Promise<void>;
   onDeleteFolder?: (folderId: string) => Promise<void>;
   onAdd: (item: Omit<LaporanSesiKonseling, 'id' | 'data_hash' | 'created_at' | 'updated_at'>) => Promise<void>;
   onEdit: (id: string, item: Partial<LaporanSesiKonseling>) => Promise<void>;
@@ -53,6 +56,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
   daftarKonselor = [],
   currentUser,
   onAddFolder,
+  onEditFolder,
   onDeleteFolder,
   onAdd,
   onEdit,
@@ -81,7 +85,13 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
     nama_folder: '',
     catatan: '',
     pj_konselor: '',
+    allowed_counselors: [] as string[],
   });
+
+  // Folder Access Settings Modal State
+  const [accessFolderTarget, setAccessFolderTarget] = useState<FolderKlien | null>(null);
+  const [accessAllowedCounselors, setAccessAllowedCounselors] = useState<string[]>([]);
+  const [isSavingFolderAccess, setIsSavingFolderAccess] = useState(false);
 
   // Session Log Modal State
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
@@ -157,6 +167,18 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
       return true;
     }
 
+    // 1b. Check explicit shared folder access list (second/additional counselors)
+    if (
+      Array.isArray(f.allowed_counselors) &&
+      f.allowed_counselors.some(
+        (c) =>
+          isMatchingCounselor(c) ||
+          (currentUser?.id && String(c).trim() === String(currentUser.id).trim())
+      )
+    ) {
+      return true;
+    }
+
     // 2. Check linked client in penjadwalanKlien
     const linkedClient = penjadwalanKlien.find(
       (k) =>
@@ -181,20 +203,27 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
   // Only folders assigned to this counselor are accessible
   const accessibleFolders = folders.filter(isFolderAssignedToCounselor);
 
-  // If a restricted counselor is viewing a folder that does not belong to them, clear it immediately
+  // Keep selectedFolder synced with updated folders & revoke immediately if access removed
   React.useEffect(() => {
-    if (selectedFolder && !isFolderAssignedToCounselor(selectedFolder)) {
+    if (!selectedFolder) return;
+    const latest = folders.find((f) => f.id === selectedFolder.id);
+    if (!latest || !isFolderAssignedToCounselor(latest)) {
       setSelectedFolder(null);
+      return;
     }
-  }, [selectedFolder, currentUser]);
+    if (latest !== selectedFolder) {
+      setSelectedFolder(latest);
+    }
+  }, [folders, selectedFolder, currentUser]);
 
-  // Schedules available for selection (filtered strictly to assigned clients if restricted)
+  // Schedules available for selection (filtered strictly to assigned clients if restricted,
+  // or matching the currently opened shared folder's client)
   const baseSchedules = isRestrictedCounselor
     ? penjadwalanKlien.filter((k) => isMatchingCounselor(k.pj_konselor))
     : penjadwalanKlien;
 
   const availableSchedules = selectedFolder
-    ? baseSchedules.filter(
+    ? penjadwalanKlien.filter(
         (k) =>
           k.id === selectedFolder.klien_id ||
           k.nama.trim().toLowerCase() === selectedFolder.nama_klien.trim().toLowerCase()
@@ -278,10 +307,45 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
         nama_folder: newFolderData.nama_folder,
         pj_konselor: assignedCounselor,
         catatan: newFolderData.catatan,
+        allowed_counselors: newFolderData.allowed_counselors,
       });
     }
     setIsFolderModalOpen(false);
-    setNewFolderData({ klien_id: '', nama_klien: '', nama_folder: '', catatan: '', pj_konselor: '' });
+    setNewFolderData({
+      klien_id: '',
+      nama_klien: '',
+      nama_folder: '',
+      catatan: '',
+      pj_konselor: '',
+      allowed_counselors: [],
+    });
+  };
+
+  const openFolderAccessModal = (folder: FolderKlien) => {
+    setAccessFolderTarget(folder);
+    setAccessAllowedCounselors(Array.isArray(folder.allowed_counselors) ? [...folder.allowed_counselors] : []);
+  };
+
+  const handleToggleAccessCounselor = (counselorNameVal: string) => {
+    setAccessAllowedCounselors((prev) =>
+      prev.some((c) => c.toLowerCase() === counselorNameVal.toLowerCase())
+        ? prev.filter((c) => c.toLowerCase() !== counselorNameVal.toLowerCase())
+        : [...prev, counselorNameVal]
+    );
+  };
+
+  const handleSaveFolderAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accessFolderTarget || !onEditFolder) return;
+    setIsSavingFolderAccess(true);
+    try {
+      await onEditFolder(accessFolderTarget.id, {
+        allowed_counselors: accessAllowedCounselors,
+      });
+      setAccessFolderTarget(null);
+    } finally {
+      setIsSavingFolderAccess(false);
+    }
   };
 
   const openAddLogModal = () => {
@@ -447,6 +511,12 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
         logs: sortedFolderLogs,
         client: linkedClient,
       });
+      void logExportAudit({
+        format: 'PDF',
+        entityType: 'Laporan Sesi Konseling',
+        details: `Ekspor logbook konseling PDF untuk klien ${selectedFolder.nama_klien} (${sortedFolderLogs.length} sesi)`,
+        recordId: selectedFolder.id,
+      });
       setPdfSuccessMessage(`Logbook ${selectedFolder.nama_klien} berhasil diunduh sebagai PDF!`);
       setTimeout(() => setPdfSuccessMessage(null), 5000);
     } catch (err: any) {
@@ -471,7 +541,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="flex items-center space-x-2">
-              <h2 className="text-xl font-extrabold text-[#3E0F8D]">Laporan Sesi Konseling</h2>
+              <h2 className="text-xl font-extrabold text-[#3E0F8D]">Laporan Konseling</h2>
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-purple-100 text-[#3E0F8D] font-bold border border-purple-200">
                 {selectedFolder ? `${currentFolderLogs.length} Catatan Sesi` : `${accessibleFolders.length} Folder Klien`}
               </span>
@@ -635,6 +705,16 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                         <Folder className="w-6 h-6" />
                       </div>
                       <div className="flex items-center space-x-1" onClick={(e) => e.stopPropagation()}>
+                        {onEditFolder && canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => openFolderAccessModal(folder)}
+                            className="p-1.5 text-gray-400 hover:text-[#3E0F8D] hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
+                            title="Pengaturan Akses Konselor Folder"
+                          >
+                            <Users className="w-4 h-4" />
+                          </button>
+                        )}
                         {onDeleteFolder && canEdit && (
                           <button
                             onClick={() => setDeleteFolderTarget(folder)}
@@ -654,9 +734,20 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                       {maskPHI(folder.nama_folder, isMaskedPHI)}
                     </h4>
 
-                    <div className="mt-2 inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 text-xs">
-                      <span className="text-gray-500">Klien:</span>
-                      <span className="font-bold text-gray-800">{maskPHI(folder.nama_klien, isMaskedPHI)}</span>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 text-xs">
+                        <span className="text-gray-500">Klien:</span>
+                        <span className="font-bold text-gray-800">{maskPHI(folder.nama_klien, isMaskedPHI)}</span>
+                      </div>
+                      {Array.isArray(folder.allowed_counselors) && folder.allowed_counselors.length > 0 && (
+                        <span
+                          className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-purple-50 border border-purple-200 text-[11px] font-bold text-[#3E0F8D]"
+                          title={`Dibagikan ke: ${folder.allowed_counselors.join(', ')}`}
+                        >
+                          <Users className="w-3 h-3" />
+                          <span>+{folder.allowed_counselors.length} Konselor</span>
+                        </span>
+                      )}
                     </div>
 
                     {folder.catatan && (
@@ -731,10 +822,31 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                 <h3 className="text-base sm:text-lg font-black text-gray-900 mt-0.5">
                   {maskPHI(selectedFolder.nama_folder, isMaskedPHI)}
                 </h3>
+                {Array.isArray(selectedFolder.allowed_counselors) && selectedFolder.allowed_counselors.length > 0 && (
+                  <p className="text-[11px] text-purple-800 font-semibold mt-0.5 flex items-center space-x-1">
+                    <Users className="w-3 h-3 shrink-0" />
+                    <span>Akses Tambahan: {selectedFolder.allowed_counselors.join(', ')}</span>
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {canEdit && onEditFolder && (
+                <button
+                  type="button"
+                  onClick={() => openFolderAccessModal(selectedFolder)}
+                  className="inline-flex items-center space-x-1.5 bg-white text-[#3E0F8D] border border-purple-200 px-3 py-2 rounded-xl text-xs font-bold hover:bg-purple-100 shadow-2xs shrink-0 cursor-pointer"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>
+                    Atur Akses Folder
+                    {selectedFolder.allowed_counselors && selectedFolder.allowed_counselors.length > 0
+                      ? ` (${selectedFolder.allowed_counselors.length})`
+                      : ''}
+                  </span>
+                </button>
+              )}
               {canEdit && (
                 <button
                   onClick={openAddLogModal}
@@ -1017,6 +1129,39 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                   className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#9564DD]"
                 />
               </div>
+
+              {daftarKonselor.length > 0 && (
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">
+                    Akses Konselor Tambahan (Opsional)
+                  </label>
+                  <div className="max-h-28 overflow-y-auto space-y-1.5 p-2.5 bg-gray-50 border border-gray-200 rounded-xl">
+                    {daftarKonselor.map((k) => {
+                      const checked = newFolderData.allowed_counselors.some(
+                        (c) => c.toLowerCase() === k.nama.toLowerCase()
+                      );
+                      return (
+                        <label key={k.id} className="flex items-center space-x-2 cursor-pointer text-xs text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setNewFolderData((prev) => ({
+                                ...prev,
+                                allowed_counselors: checked
+                                  ? prev.allowed_counselors.filter((c) => c.toLowerCase() !== k.nama.toLowerCase())
+                                  : [...prev.allowed_counselors, k.nama],
+                              }))
+                            }
+                            className="w-3.5 h-3.5 text-[#3E0F8D] rounded"
+                          />
+                          <span className="font-medium">{k.nama}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end space-x-2">
                 <button
@@ -1320,6 +1465,122 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
                 <span>Ya, Hapus Folder</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Folder Counselor Access Settings Modal */}
+      {accessFolderTarget && onEditFolder && (
+        <div
+          id="folder-access-settings-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-purple-100 space-y-4">
+            <div className="flex items-start justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#3E0F8D] flex items-center justify-center border border-purple-200 shrink-0">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-gray-900">Pengaturan Akses Folder</h3>
+                  <p className="text-xs text-gray-500">
+                    Izinkan konselor lain melihat &amp; mengakses folder ini
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccessFolderTarget(null)}
+                className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveFolderAccess} className="space-y-4 text-xs">
+              <div className="p-3 bg-purple-50/70 rounded-xl border border-purple-200 space-y-1">
+                <div className="font-extrabold text-gray-900">
+                  {maskPHI(accessFolderTarget.nama_folder, isMaskedPHI)}
+                </div>
+                <div className="text-gray-600">
+                  Klien: <span className="font-bold text-gray-800">{maskPHI(accessFolderTarget.nama_klien, isMaskedPHI)}</span>
+                </div>
+                <div className="text-gray-600">
+                  PJ Utama: <span className="font-bold text-[#3E0F8D]">{accessFolderTarget.pj_konselor || '-'}</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-bold text-gray-700 block mb-2">
+                  Pilih Konselor Tambahan yang Diizinkan Melihat Folder:
+                </label>
+                {daftarKonselor.length === 0 ? (
+                  <p className="p-3 bg-gray-50 rounded-xl border border-gray-200 text-gray-500">
+                    Belum ada daftar konselor tersedia.
+                  </p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto space-y-1.5 p-2.5 bg-gray-50 border border-gray-200 rounded-xl">
+                    {daftarKonselor.map((k) => {
+                      const isPrimary =
+                        Boolean(accessFolderTarget.pj_konselor) &&
+                        accessFolderTarget.pj_konselor!.trim().toLowerCase() === k.nama.trim().toLowerCase();
+                      const isChecked =
+                        isPrimary ||
+                        accessAllowedCounselors.some(
+                          (c) => c.trim().toLowerCase() === k.nama.trim().toLowerCase()
+                        );
+                      return (
+                        <label
+                          key={k.id}
+                          className={`flex items-center justify-between p-2 rounded-lg border transition-colors ${
+                            isPrimary
+                              ? 'bg-purple-50/60 border-purple-200 cursor-default'
+                              : isChecked
+                              ? 'bg-white border-[#3E0F8D] cursor-pointer'
+                              : 'bg-white border-gray-200 hover:border-purple-300 cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-2.5">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              disabled={isPrimary}
+                              onChange={() => !isPrimary && handleToggleAccessCounselor(k.nama)}
+                              className="w-4 h-4 text-[#3E0F8D] rounded"
+                            />
+                            <div>
+                              <span className="font-bold text-gray-900 block">{k.nama}</span>
+                              {k.posisi && <span className="text-[10px] text-gray-500">{k.posisi}</span>}
+                            </div>
+                          </div>
+                          {isPrimary && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-[#3E0F8D]">
+                              PJ Utama
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-gray-100 flex items-center justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setAccessFolderTarget(null)}
+                  className="px-4 py-2 border border-gray-200 text-gray-700 rounded-xl hover:bg-gray-50 font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingFolderAccess}
+                  className="px-5 py-2 bg-[#3E0F8D] disabled:opacity-50 text-white rounded-xl font-bold hover:bg-[#5C16C5] shadow-sm cursor-pointer"
+                >
+                  {isSavingFolderAccess ? 'Menyimpan...' : 'Simpan Akses Folder'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

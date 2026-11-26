@@ -202,6 +202,7 @@ export interface FolderKlien {
   catatan?: string;
   status_triase?: StatusTriase;
   pj_konselor?: string;
+  allowed_counselors?: string[];
   created_at?: string;
   updated_at?: string;
   edited_by?: number | string;
@@ -277,10 +278,10 @@ export interface FormulirKlien {
   alamat: string;
   anak_keberapa: string;
   status_orang_tua: 'Lengkap Bersama' | 'Orang Tua Cerai' | 'Ayah Almarhum' | 'Ibu Almarhum' | 'Yatim Piatu';
-  tinggal_dengan_siapa: 'Sendiri' | 'Orang Tua' | 'Pasangan' | 'Kerabat/Wali' | 'Lainnya';
+  tinggal_dengan_siapa: 'Sendiri' | 'Orang Tua' | 'Pasangan' | 'Kerabat/Wali';
   agama: string;
   suku_bangsa: string;
-  pendidikan_terakhir: 'SD' | 'SMP' | 'SMA/SMK' | 'Diploma' | 'S1' | 'S2/S3';
+  pendidikan_terakhir: 'SD' | 'SMP' | 'SMA/SMK' | 'Diploma' | 'S1' | 'S2' | 'S3' | 'Lainnya';
   pekerjaan: string;
   nama_instansi: string;
   semester_kelas: string;
@@ -382,7 +383,7 @@ export interface AuditLog {
   actor_name: string;
   actor_role: UserRole;
   action?: 'CREATE' | 'UPDATE' | 'DELETE' | 'VIEW' | 'BACKUP' | 'RESTORE' | string;
-  action_type?: 'READ' | 'CREATE' | 'UPDATE' | 'DELETE' | 'ARCHIVE' | 'RESTORE' | 'EXPORT' | 'GFORM_SYNC' | 'BACKUP_CREATE' | 'BACKUP_RESTORE';
+  action_type?: 'READ' | 'LOGIN' | 'SECURITY_CHECK' | 'CREATE' | 'UPDATE' | 'DELETE' | 'ARCHIVE' | 'RESTORE' | 'EXPORT' | 'GFORM_SYNC' | 'BACKUP_CREATE' | 'BACKUP_RESTORE';
   entity?: string;
   entity_type?: 'Penjadwalan Klien' | 'Formulir Klien' | 'Daftar Konselor' | 'Calon Konselor' | 'Laporan Sesi Konseling' | 'Data Pengasuh' | 'Data Bayi' | 'Jadwal Pengasuh' | 'Database Backup' | string;
   record_id?: string;

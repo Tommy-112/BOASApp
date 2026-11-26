@@ -262,11 +262,18 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
           return isHeadAdmin && (r.mode === 'HEAD_ADMIN' || r.mode === 'ALL' || !r.mode);
         })
         .forEach((r) => {
+          const rawNote = (r.catatan || '').trim();
+          const hasCustomNote =
+            rawNote.length > 0 &&
+            rawNote !== 'Permintaan reset password diajukan dari halaman login.';
+          const modeLabel = r.mode === 'HEAD_ADMIN' ? 'Head Admin' : r.mode;
           list.push({
             id: `pwd-reset-${r.id}`,
             type: 'password_reset',
             title: `Permintaan Reset Password: @${r.username}`,
-            message: `Pengguna @${r.username} meminta reset kata sandi akun (${r.mode === 'HEAD_ADMIN' ? 'Head Admin' : r.mode}). Catatan: "${r.catatan || 'Lupa kata sandi'}". Klik untuk menyetel kata sandi baru di tab Keamanan.`,
+            message: hasCustomNote
+              ? `Pengguna @${r.username} meminta reset kata sandi akun (${modeLabel}). Catatan: "${rawNote}". Klik untuk menyetel kata sandi baru di tab Keamanan.`
+              : `Pengguna @${r.username} meminta reset kata sandi akun (${modeLabel}). Klik untuk menyetel kata sandi baru di tab Keamanan.`,
             timestamp: r.created_at || now.toISOString(),
             dateStr: formatDate(r.created_at),
             targetTab: 'security-backup',
@@ -400,11 +407,18 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
           return isHeadAdmin && (r.mode === 'HEAD_ADMIN' || r.mode === 'ALL' || !r.mode);
         })
         .forEach((r) => {
+          const rawNote = (r.catatan || '').trim();
+          const hasCustomNote =
+            rawNote.length > 0 &&
+            rawNote !== 'Permintaan reset password diajukan dari halaman login.';
+          const modeLabel = r.mode === 'HEAD_ADMIN' ? 'Head Admin' : r.mode;
           list.push({
             id: `pwd-reset-${r.id}`,
             type: 'password_reset',
             title: `Permintaan Reset Password: @${r.username}`,
-            message: `Pengguna @${r.username} meminta reset kata sandi akun (${r.mode === 'HEAD_ADMIN' ? 'Head Admin' : r.mode}). Catatan: "${r.catatan || 'Lupa kata sandi'}". Klik untuk menyetel kata sandi baru di tab Keamanan.`,
+            message: hasCustomNote
+              ? `Pengguna @${r.username} meminta reset kata sandi akun (${modeLabel}). Catatan: "${rawNote}". Klik untuk menyetel kata sandi baru di tab Keamanan.`
+              : `Pengguna @${r.username} meminta reset kata sandi akun (${modeLabel}). Klik untuk menyetel kata sandi baru di tab Keamanan.`,
             timestamp: r.created_at || now.toISOString(),
             dateStr: formatDate(r.created_at),
             targetTab: 'security-backup',
@@ -713,7 +727,9 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                         </span>
                         <span className="text-[10px] font-bold text-[#3E0F8D] flex items-center space-x-0.5 hover:underline">
                           <span>
-                            {item.type === 'schedule_retention'
+                            {item.type === 'password_reset'
+                              ? 'Buka Reset Password'
+                              : item.type === 'schedule_retention'
                               ? 'Unduh Jadwal Sebelum Terhapus'
                               : item.type === 'unscheduled_baby'
                               ? 'Atur Shift Bayi'

@@ -28,6 +28,7 @@ import { ArchivedItem, AppMode, UserAccount } from '../../types.ts';
 import { maskPHI } from '../../utils/formatters';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 import { exportArchivedItemsToPdf } from '../../utils/archivePdfExport';
+import { logExportAudit } from '../../utils/authFetch';
 
 interface ArchiveViewProps {
   module: AppMode;
@@ -35,6 +36,8 @@ interface ArchiveViewProps {
   archivedItems: ArchivedItem[];
   onRestore: (id: string) => Promise<void>;
   onPermanentDelete?: (id: string) => Promise<void>;
+  onBulkRestore?: (ids: string[]) => Promise<void>;
+  onBulkPermanentDelete?: (ids: string[]) => Promise<void>;
   isMaskedPHI?: boolean;
 }
 
@@ -66,6 +69,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   archivedItems = [],
   onRestore,
   onPermanentDelete,
+  onBulkRestore,
+  onBulkPermanentDelete,
   isMaskedPHI = false,
 }) => {
   // Folder Navigation State (null = folder grid view, string ym like '2026-10' = opened folder)
@@ -76,6 +81,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [filterMonth, setFilterMonth] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<string>('latest');
+
+  // Bulk Selection state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkActionModal, setBulkActionModal] = useState<'restore' | 'delete' | null>(null);
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
 
   // Modal states for inspecting, restore, and delete
   const [inspectItem, setInspectItem] = useState<ArchivedItem | null>(null);
@@ -316,6 +326,96 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     }
   };
 
+  // Keep selectedIds synced with existing items
+  React.useEffect(() => {
+    const validIds = new Set(safeItems.map((it) => it.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [safeItems]);
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const getMonthItemIds = (ym: string) =>
+    safeItems
+      .filter((item) => (item.archived_at ? item.archived_at.slice(0, 7) : currentYM) === ym)
+      .map((item) => item.id);
+
+  const toggleSelectMonthFolder = (ym: string) => {
+    const monthIds = getMonthItemIds(ym);
+    if (monthIds.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = monthIds.every((id) => next.has(id));
+      if (allSelected) {
+        monthIds.forEach((id) => next.delete(id));
+      } else {
+        monthIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const visibleScopeIds = useMemo(() => {
+    if (selectedMonthFolder) {
+      return filteredItems.map((it) => it.id);
+    }
+    const visibleMonths = new Set(filteredFolderSummaries.map((f) => f.monthKey));
+    return safeItems
+      .filter((it) => visibleMonths.has(it.archived_at ? it.archived_at.slice(0, 7) : currentYM))
+      .map((it) => it.id);
+  }, [selectedMonthFolder, filteredItems, filteredFolderSummaries, safeItems, currentYM]);
+
+  const allVisibleSelected =
+    visibleScopeIds.length > 0 && visibleScopeIds.every((id) => selectedIds.has(id));
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleScopeIds.forEach((id) => next.delete(id));
+      } else {
+        visibleScopeIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmBulkAction = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || !bulkActionModal) return;
+    setIsBulkProcessing(true);
+    try {
+      if (bulkActionModal === 'restore' && onBulkRestore) {
+        await onBulkRestore(ids);
+        showNotification(`${ids.length} berkas berhasil dipulihkan ke modul aktif.`);
+      } else if (bulkActionModal === 'delete' && onBulkPermanentDelete) {
+        await onBulkPermanentDelete(ids);
+        showNotification(`${ids.length} berkas arsip telah dihapus secara permanen.`);
+      }
+      setSelectedIds(new Set());
+      setBulkActionModal(null);
+    } catch (err: any) {
+      showNotification(err?.message || 'Gagal memproses tindakan massal', 'error');
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
   // Open export modal pre-configured for a specific folder month
   const handleOpenExportForFolder = (ym: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -428,6 +528,12 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         showNotification(`File JSON Audit Arsip (${exportCandidateItems.length} data) berhasil diunduh!`, 'success');
       }
 
+      void logExportAudit({
+        format: exportFormat === 'pdf' ? 'PDF' : 'JSON',
+        entityType: `Arsip ${module}`,
+        details: `Ekspor data Arsip ${module} (${exportFormat.toUpperCase()}) periode ${exportPeriodLabel} — ${exportCandidateItems.length} berkas`,
+      });
+
       setIsExportModalOpen(false);
     } catch (err: any) {
       console.error('Error exporting archive:', err);
@@ -514,8 +620,42 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             </p>
           </div>
 
-          {/* Top action buttons: Download button kept on top */}
-          <div className="flex items-center space-x-2 shrink-0">
+          {/* Top action buttons: Restore & Trash icons + Download button kept on top */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onBulkRestore && (
+              <button
+                id="btn-archive-bulk-restore"
+                type="button"
+                disabled={selectedIds.size === 0 || isBulkProcessing}
+                onClick={() => setBulkActionModal('restore')}
+                className={`flex items-center space-x-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-all ${
+                  selectedIds.size > 0
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs cursor-pointer'
+                    : 'bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed'
+                }`}
+                title={selectedIds.size > 0 ? `Pulihkan ${selectedIds.size} berkas terpilih` : 'Centang berkas di samping untuk memulihkan'}
+              >
+                <RotateCcw className="w-4 h-4" />
+                {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
+              </button>
+            )}
+            {onBulkPermanentDelete && (
+              <button
+                id="btn-archive-bulk-delete"
+                type="button"
+                disabled={selectedIds.size === 0 || isBulkProcessing}
+                onClick={() => setBulkActionModal('delete')}
+                className={`flex items-center space-x-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-all ${
+                  selectedIds.size > 0
+                    ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-xs cursor-pointer'
+                    : 'bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed'
+                }`}
+                title={selectedIds.size > 0 ? `Hapus permanen ${selectedIds.size} berkas terpilih` : 'Centang berkas di samping untuk menghapus permanen'}
+              >
+                <Trash2 className="w-4 h-4" />
+                {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
+              </button>
+            )}
             <button
               id="btn-export-archive-audit"
               type="button"
@@ -599,11 +739,25 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       {/* ========================================================================= */}
       {!selectedMonthFolder && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider flex items-center space-x-2">
-              <FolderOpen className="w-4 h-4 text-[#3E0F8D]" />
-              <span>Daftar Folder Arsip Bulanan</span>
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-3">
+              {visibleScopeIds.length > 0 && (
+                <label className="flex items-center space-x-2 text-xs font-bold text-[#3E0F8D] bg-white px-3 py-1.5 rounded-xl border border-purple-200 cursor-pointer select-none">
+                  <input
+                    id="checkbox-archive-select-all-folders"
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer"
+                  />
+                  <span>Pilih Semua</span>
+                </label>
+              )}
+              <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider flex items-center space-x-2">
+                <FolderOpen className="w-4 h-4 text-[#3E0F8D]" />
+                <span>Daftar Folder Arsip Bulanan</span>
+              </h3>
+            </div>
             <span className="text-xs text-gray-500">
               Folder dibuat otomatis per bulan • Klik folder untuk membuka berkas arsip
             </span>
@@ -612,19 +766,38 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredFolderSummaries.map((summary) => {
               const isCurrent = summary.monthKey === currentYM;
+              const monthIds = getMonthItemIds(summary.monthKey);
+              const selectedInMonth = monthIds.filter((id) => selectedIds.has(id)).length;
+              const allInMonthSelected = monthIds.length > 0 && selectedInMonth === monthIds.length;
 
               return (
                 <div
                   key={summary.monthKey}
                   id={`folder-archive-card-${summary.monthKey}`}
-                  className="bg-white rounded-2xl border border-gray-200 hover:border-[#3E0F8D] hover:shadow-md transition-all p-5 flex flex-col justify-between group cursor-pointer"
+                  className={`bg-white rounded-2xl border transition-all p-5 flex flex-col justify-between group cursor-pointer ${
+                    allInMonthSelected
+                      ? 'border-[#3E0F8D] ring-2 ring-[#9564DD]/30 shadow-md'
+                      : 'border-gray-200 hover:border-[#3E0F8D] hover:shadow-md'
+                  }`}
                   onClick={() => setSelectedMonthFolder(summary.monthKey)}
                 >
                   <div>
-                    {/* Top row: folder icon + TOP RIGHT DOWNLOAD AUDIT BUTTON */}
+                    {/* Top row: always-visible checkbox + folder icon + TOP RIGHT DOWNLOAD AUDIT BUTTON */}
                     <div className="flex items-start justify-between">
-                      <div className="p-3 rounded-xl bg-purple-50 group-hover:bg-[#3E0F8D] text-[#3E0F8D] group-hover:text-white transition-colors">
-                        <Folder className="w-6 h-6" />
+                      <div className="flex items-center space-x-2">
+                        <div onClick={(e) => e.stopPropagation()} className="flex items-center">
+                          <input
+                            type="checkbox"
+                            checked={allInMonthSelected}
+                            disabled={monthIds.length === 0}
+                            onChange={() => toggleSelectMonthFolder(summary.monthKey)}
+                            aria-label={`Pilih folder ${summary.label}`}
+                            className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer disabled:opacity-40"
+                          />
+                        </div>
+                        <div className="p-3 rounded-xl bg-purple-50 group-hover:bg-[#3E0F8D] text-[#3E0F8D] group-hover:text-white transition-colors">
+                          <Folder className="w-6 h-6" />
+                        </div>
                       </div>
 
                       {/* Top right download audit button */}
@@ -645,7 +818,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                             ? 'bg-amber-100 text-amber-900 border border-amber-200' 
                             : 'bg-purple-100 text-[#3E0F8D]'
                         }`}>
-                          {summary.totalItems} Berkas
+                          {selectedInMonth > 0 ? `${selectedInMonth}/` : ''}{summary.totalItems} Berkas
                         </span>
                       </div>
                     </div>
@@ -734,8 +907,42 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               </div>
             </div>
 
-            {/* Top Right Option in Folder Header for Downloading Audit */}
-            <div className="flex items-center space-x-2">
+            {/* Top Right Restore & Trash Icons + Download Audit in Folder Header */}
+            <div className="flex flex-wrap items-center gap-2">
+              {onBulkRestore && (
+                <button
+                  id="btn-folder-archive-bulk-restore"
+                  type="button"
+                  disabled={selectedIds.size === 0 || isBulkProcessing}
+                  onClick={() => setBulkActionModal('restore')}
+                  className={`flex items-center space-x-1.5 px-2.5 py-2 rounded-xl text-xs font-bold border transition-all ${
+                    selectedIds.size > 0
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs cursor-pointer'
+                      : 'bg-white text-gray-400 border-purple-200 cursor-not-allowed'
+                  }`}
+                  title={selectedIds.size > 0 ? `Pulihkan ${selectedIds.size} berkas terpilih` : 'Centang berkas di bawah untuk memulihkan'}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
+                </button>
+              )}
+              {onBulkPermanentDelete && (
+                <button
+                  id="btn-folder-archive-bulk-delete"
+                  type="button"
+                  disabled={selectedIds.size === 0 || isBulkProcessing}
+                  onClick={() => setBulkActionModal('delete')}
+                  className={`flex items-center space-x-1.5 px-2.5 py-2 rounded-xl text-xs font-bold border transition-all ${
+                    selectedIds.size > 0
+                      ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-xs cursor-pointer'
+                      : 'bg-white text-gray-400 border-purple-200 cursor-not-allowed'
+                  }`}
+                  title={selectedIds.size > 0 ? `Hapus permanen ${selectedIds.size} berkas terpilih` : 'Centang berkas di bawah untuk menghapus permanen'}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
+                </button>
+              )}
               <button
                 id="btn-download-active-folder-archive"
                 type="button"
@@ -763,26 +970,58 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-gray-100">
-                {filteredItems.map((item) => (
+              <div>
+                <div className="px-4 sm:px-5 py-2.5 bg-purple-50/50 border-b border-gray-100 flex items-center justify-between text-xs">
+                  <label className="flex items-center space-x-3 font-bold text-[#3E0F8D] cursor-pointer select-none">
+                    <input
+                      id="btn-archive-select-all"
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer"
+                    />
+                    <span>Pilih Semua ({filteredItems.length})</span>
+                  </label>
+                  {selectedIds.size > 0 && (
+                    <span className="font-bold text-[#3E0F8D] bg-purple-100 px-2.5 py-0.5 rounded-full">
+                      {selectedIds.size} dipilih
+                    </span>
+                  )}
+                </div>
+                <div className="divide-y divide-gray-100">
+                {filteredItems.map((item) => {
+                  const isChecked = selectedIds.has(item.id);
+                  return (
                   <div 
                     key={item.id}
                     id={`archive-card-${item.id}`}
-                    className="p-4 sm:p-5 hover:bg-gray-50/70 transition-colors flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
+                    className={`p-4 sm:p-5 transition-colors flex flex-col md:flex-row items-start md:items-center justify-between gap-4 ${
+                      isChecked ? 'bg-purple-50/60' : 'hover:bg-gray-50/70'
+                    }`}
                   >
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${getCategoryBadgeClass(item.category)}`}>
-                          {item.category}
-                        </span>
-                        <span className="text-xs font-mono text-gray-400">
-                          ID: {item.original_id}
-                        </span>
-                        <span className="text-xs text-gray-400 flex items-center space-x-1">
-                          <Clock className="w-3 h-3" />
-                          <span>{formatTimestamp(item.archived_at)}</span>
-                        </span>
+                    <div className="flex items-start gap-3 min-w-0 flex-1 w-full">
+                      <div className="pt-1 shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleSelectItem(item.id)}
+                          aria-label={`Pilih ${item.title}`}
+                          className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer"
+                        />
                       </div>
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${getCategoryBadgeClass(item.category)}`}>
+                            {item.category}
+                          </span>
+                          <span className="text-xs font-mono text-gray-400">
+                            ID: {item.original_id}
+                          </span>
+                          <span className="text-xs text-gray-400 flex items-center space-x-1">
+                            <Clock className="w-3 h-3" />
+                            <span>{formatTimestamp(item.archived_at)}</span>
+                          </span>
+                        </div>
 
                       <h4 className="text-sm font-bold text-gray-900 truncate">
                         {maskPHI(item.title, isMaskedPHI)}
@@ -801,10 +1040,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                       <div className="text-[11px] text-gray-400">
                         Diarsipkan oleh: <span className="font-medium text-gray-600">{item.archived_by || 'Sistem'}</span>
                       </div>
+                      </div>
                     </div>
 
                     {/* Actions */}
-                    <div className="flex items-center space-x-2 shrink-0 self-end md:self-center">
+                    <div
+                      className="flex items-center space-x-2 shrink-0 self-end md:self-center"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         id={`btn-inspect-archive-${item.id}`}
                         onClick={() => setInspectItem(item)}
@@ -839,7 +1082,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
+                </div>
               </div>
             )}
           </div>
@@ -1052,6 +1297,110 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Ya, Hapus Permanen</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Restore / Delete Confirmation Modal */}
+      {bulkActionModal && (
+        <div
+          id="archive-bulk-confirm-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+        >
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-gray-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center space-x-2.5">
+                <div
+                  className={`p-2 rounded-xl ${
+                    bulkActionModal === 'restore'
+                      ? 'bg-emerald-50 text-emerald-600'
+                      : 'bg-red-100 text-red-600'
+                  }`}
+                >
+                  {bulkActionModal === 'restore' ? (
+                    <RotateCcw className="w-5 h-5" />
+                  ) : (
+                    <Trash2 className="w-5 h-5" />
+                  )}
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-gray-900 leading-tight">
+                    {bulkActionModal === 'restore'
+                      ? `Pulihkan ${selectedIds.size} Berkas Terpilih`
+                      : `Hapus Permanen ${selectedIds.size} Berkas Terpilih`}
+                  </h3>
+                  <span className="text-xs text-gray-500">
+                    Arsip {module} • Tindakan massal
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkActionModal(null)}
+                disabled={isBulkProcessing}
+                className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-700 leading-relaxed">
+              {bulkActionModal === 'restore' ? (
+                <>
+                  Apakah Anda yakin ingin memulihkan{' '}
+                  <strong className="text-gray-900">{selectedIds.size} berkas arsip terpilih</strong>{' '}
+                  kembali ke modul aktif masing-masing?
+                </>
+              ) : (
+                <>
+                  Apakah Anda yakin ingin menghapus secara permanen{' '}
+                  <strong className="text-red-700">{selectedIds.size} berkas arsip terpilih</strong> dari{' '}
+                  <strong>Arsip {module}</strong>? Data yang dihapus permanen tidak dapat dikembalikan.
+                </>
+              )}
+            </p>
+
+            {bulkActionModal === 'delete' && (
+              <div className="p-3 bg-red-50 rounded-xl border border-red-200 flex items-start space-x-2 text-xs text-red-800">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span>Tindakan ini permanen dan akan langsung menghapus seluruh berkas terpilih dari database.</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setBulkActionModal(null)}
+                disabled={isBulkProcessing}
+                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                id="btn-confirm-archive-bulk-action"
+                type="button"
+                onClick={handleConfirmBulkAction}
+                disabled={isBulkProcessing}
+                className={`flex items-center space-x-1.5 px-4 py-2 text-xs font-bold text-white rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 ${
+                  bulkActionModal === 'restore'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-red-600 hover:bg-red-700'
+                }`}
+              >
+                {bulkActionModal === 'restore' ? (
+                  <RotateCcw className={`w-3.5 h-3.5 ${isBulkProcessing ? 'animate-spin' : ''}`} />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isBulkProcessing
+                    ? 'Memproses...'
+                    : bulkActionModal === 'restore'
+                    ? `Ya, Pulihkan (${selectedIds.size})`
+                    : `Ya, Hapus Permanen (${selectedIds.size})`}
+                </span>
               </button>
             </div>
           </div>

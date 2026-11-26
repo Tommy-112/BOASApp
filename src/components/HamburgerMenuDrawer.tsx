@@ -101,7 +101,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
     { id: 'formulir-klien' as ActiveTab, label: 'Formulir Klien', icon: ClipboardList, desc: 'Data Klien Dari Google Form' },
     { id: 'daftar-konselor' as ActiveTab, label: 'Daftar Konselor', icon: UserPlus, desc: 'Data Resmi Konselor Yayasan' },
     { id: 'calon-konselor' as ActiveTab, label: 'Calon Konselor', icon: UserPlus, desc: 'Calon Konselor Yang Sudah Daftar' },
-    { id: 'laporan-sesi-konseling' as ActiveTab, label: 'Laporan Sesi Konseling', icon: FileText, desc: 'Logbook Konselor & Folder Klien' },
+    { id: 'laporan-sesi-konseling' as ActiveTab, label: 'Laporan Konseling', icon: FileText, desc: 'Logbook Konselor & Folder Klien' },
     { id: 'arsip-boas' as ActiveTab, label: 'Arsip BOAS', icon: FolderArchive, desc: 'Berkas Klinis & Rekam Terarsip' },
   ];
 

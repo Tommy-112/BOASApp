@@ -197,7 +197,20 @@ const toStr = (v: unknown, fallback = ''): string =>
 
 type Queryable = Pool | PoolClient;
 
+const ALLOWED_FK_TABLES = new Set([
+  'account',
+  'client_external',
+  'folders_klien',
+  'calon_counselor',
+  'counselor',
+  'ruth_babysitter',
+  'ruth_baby',
+]);
+
 async function validFk(q: Queryable, table: string, id: unknown): Promise<string | null> {
+  if (!ALLOWED_FK_TABLES.has(table)) {
+    throw new Error(`Invalid foreign key lookup table: ${table}`);
+  }
   if (id === undefined || id === null) return null;
   const s = String(id).trim();
   if (!s) return null;
@@ -687,6 +700,13 @@ class DatabaseStore {
     return log;
   }
 
+  public async deleteAuditLogsByIds(ids: string[]): Promise<number> {
+    const cleanIds = Array.from(new Set(ids.map((id) => String(id || '').trim()).filter(Boolean)));
+    if (cleanIds.length === 0) return 0;
+    const result = await pool.query(`DELETE FROM audit_logs WHERE id = ANY($1::text[])`, [cleanIds]);
+    return result.rowCount || 0;
+  }
+
   // ===================== CLIENT EXTERNAL (PENJADWALAN & FORMULIR) =====================
 
   private async upsertClientExternal(item: any, recordKind: 'penjadwalan' | 'formulir', client: Queryable = pool) {
@@ -888,6 +908,11 @@ class DatabaseStore {
   public async getFoldersKlien(): Promise<FolderKlien[]> {
     const { rows } = await pool.query('SELECT * FROM folders_klien ORDER BY created_at DESC');
     return rows.map((r) => hydrateRaw<FolderKlien>(r));
+  }
+
+  public async getFolderKlienById(id: string): Promise<FolderKlien | null> {
+    const { rows } = await pool.query('SELECT * FROM folders_klien WHERE id = $1 LIMIT 1', [id]);
+    return rows[0] ? hydrateRaw<FolderKlien>(rows[0]) : null;
   }
 
   public async saveFolderKlien(item: FolderKlien, client: Queryable = pool): Promise<FolderKlien> {

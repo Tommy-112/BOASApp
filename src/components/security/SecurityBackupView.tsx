@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { authFetch as fetch } from '../../utils/authFetch';
+import { authFetch as fetch, logExportAudit } from '../../utils/authFetch';
 import { 
   ShieldCheck, 
   Lock, 
@@ -212,6 +212,12 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    void logExportAudit({
+      format: 'JSON',
+      entityType: 'Database Backup',
+      details: `Unduh snapshot cadangan database JSON: ${filename}`,
+      recordId: backupResult?.meta?.id,
+    });
   };
 
   const effectiveBackupScope: 'ALL' | 'BOAS' | 'RUTH' = isHeadAdmin ? selectedBackupScope : lockedBackupScope;
@@ -239,6 +245,12 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
+        void logExportAudit({
+          format: 'JSON',
+          entityType: 'Database Backup',
+          details: `Ekspor otomatis snapshot cadangan database JSON (${effectiveBackupScope}): ${filename}`,
+          recordId: res?.meta?.id,
+        });
       }
     } catch (err: any) {
       setBackupError('Gagal membuat backup: ' + (err.message || 'Terjadi kesalahan sistem'));
@@ -1633,12 +1645,15 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                             <span className="font-mono text-gray-800">{req.email}</span>
                           </div>
                         )}
-                        <div className="text-gray-700 text-xs pt-1 border-t border-gray-100">
-                          <span className="text-gray-400 text-[10px] block">Catatan Pengguna:</span>
-                          <p className="italic text-gray-800 mt-0.5 leading-snug">
-                            "{req.catatan || 'Pengguna mengajukan reset kata sandi dari formulir login.'}"
-                          </p>
-                        </div>
+                        {req.catatan?.trim() &&
+                          req.catatan.trim() !== 'Permintaan reset password diajukan dari halaman login.' && (
+                            <div className="text-gray-700 text-xs pt-1 border-t border-gray-100">
+                              <span className="text-gray-400 text-[10px] block">Catatan Pengguna:</span>
+                              <p className="italic text-gray-800 mt-0.5 leading-snug">
+                                "{req.catatan.trim()}"
+                              </p>
+                            </div>
+                          )}
                       </div>
 
                       {req.resolved_at && (
@@ -1894,7 +1909,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
                 >
                   {(isHeadAdmin || lockedBackupScope === 'BOAS') && (
-                    <option value="boas_counselor">Konselor BOAS (Khusus Dashboard Kalender & Laporan Sesi Konseling)</option>
+                    <option value="boas_counselor">Konselor BOAS (Khusus Dashboard Kalender & Laporan Konseling)</option>
                   )}
                   {isHeadAdmin && (
                     <option value="counselor">Konselor (Sama untuk BOAS & RUTH)</option>

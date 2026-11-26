@@ -68,6 +68,7 @@ import {
   exportRuthWeeklyScheduleToCsv
 } from '../../utils/ruthScheduleExport';
 import { formatDate, maskPHI } from '../../utils/formatters';
+import { logExportAudit } from '../../utils/authFetch';
 
 interface DashboardCalendarViewProps {
   appMode: AppMode;
@@ -159,18 +160,47 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
 
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const isCounselor =
-    currentUser?.role === 'boas_counselor' ||
-    (currentUser?.role === 'counselor' && currentUser?.account_type !== 'admin') ||
-    (currentUser?.account_type === 'counselor' && currentUser?.role !== 'admin') ||
-    currentUser?.username?.toLowerCase() === 'kakeriska';
-
   const isAdmin =
     currentUser?.role === 'admin' ||
-    currentUser?.account_type === 'admin' ||
-    (currentUser?.role === 'counselor_boas' && currentUser?.account_type === 'admin');
+    currentUser?.role === 'counselor_boas' ||
+    currentUser?.account_type === 'admin';
 
-  const isBoasCounselor = isCounselor || !isAdmin;
+  const isBoasCounselor = !isAdmin;
+
+  const isOwnBoasSchedule = (k: PenjadwalanKlien): boolean => {
+    if (!isBoasCounselor) return true;
+    if (k.konselor_id && currentUser?.id && String(k.konselor_id) === String(currentUser.id)) {
+      return true;
+    }
+
+    const linkedRecord = daftarKonselor.find(
+      (dk) => dk.account_id && currentUser?.id && String(dk.account_id) === String(currentUser.id)
+    );
+    const cf = (k.pj_konselor || '').trim().toLowerCase();
+    if (!cf) return false;
+
+    const candidateNames = [
+      (currentUser?.name || '').trim().toLowerCase(),
+      (currentUser?.username || '').trim().toLowerCase(),
+      (linkedRecord?.nama || '').trim().toLowerCase(),
+      (linkedRecord?.nama_lengkap || '').trim().toLowerCase(),
+    ].filter(Boolean);
+
+    return candidateNames.some((cand) => {
+      const candClean = cand.replace(/^kak/, '').trim();
+      const parts = cand.split(/\s+/).filter((p) => p.length > 2 && p !== 'kak');
+      return (
+        cf.includes(cand) ||
+        cand.includes(cf) ||
+        (candClean.length > 2 && (cf.includes(candClean) || candClean.includes(cf))) ||
+        parts.some((part) => cf.includes(part) || part.includes(cf))
+      );
+    });
+  };
+
+  const visiblePenjadwalanKlien = isBoasCounselor
+    ? penjadwalanKlien.filter(isOwnBoasSchedule)
+    : penjadwalanKlien;
 
   const [quickForm, setQuickForm] = useState({
     formulir_klien_id: '',
@@ -267,8 +297,8 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
     return `${y}-${m}-${day}`;
   };
 
-  // Scheduled sessions map for BOAS (tied to Penjadwalan Klien / penjadwalanKlien)
-  const currentMonthSchedules = penjadwalanKlien.filter((k) => {
+  // Scheduled sessions map for BOAS (scoped to own schedule for Konselor BOAS; full for Admin)
+  const currentMonthSchedules = visiblePenjadwalanKlien.filter((k) => {
     const dateVal = k.tanggal_jadwal || k.tgl_masuk;
     if (!dateVal) return false;
     const sessionDate = new Date(dateVal);
@@ -782,7 +812,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                 <p className="text-[11px] sm:text-xs text-gray-500">
                   {isAdmin
                     ? 'Kelola dan jadwalkan sesi konseling klien'
-                    : 'Tinjauan kalender jadwal sesi konseling yang telah diatur oleh Admin'}
+                    : `Menampilkan jadwal sesi konseling khusus untuk Anda (${currentUser?.name || 'Konselor BOAS'})`}
                 </p>
               </div>
             </div>
@@ -871,7 +901,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                   onClick={() => onNavigateToTab(isBoasCounselor ? 'laporan-sesi-konseling' : 'penjadwalan-klien')}
                   className="px-2.5 py-1 text-xs font-bold rounded-lg bg-[#3E0F8D] text-white hover:bg-[#5C16C5] shadow-xs transition-colors flex items-center space-x-1 cursor-pointer"
                 >
-                  <span>{isBoasCounselor ? 'Laporan Sesi' : 'Penjadwalan Klien'}</span>
+                  <span>{isBoasCounselor ? 'Laporan Konseling' : 'Penjadwalan Klien'}</span>
                 </button>
               )}
             </div>
@@ -907,7 +937,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                     new Date().getFullYear() === year;
                   const isSelected = selectedMobileDate === dateStr;
 
-                  const schedulesOnDay = penjadwalanKlien.filter(
+                  const schedulesOnDay = visiblePenjadwalanKlien.filter(
                     (k) => (k.tanggal_jadwal || k.tgl_masuk) === dateStr
                   );
 
@@ -1000,7 +1030,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
 
               {/* Mobile & Tablet Day Details Panel (Focus on selected day) */}
               {(() => {
-                const selectedDaySchedules = penjadwalanKlien.filter(
+                const selectedDaySchedules = visiblePenjadwalanKlien.filter(
                   (k) => (k.tanggal_jadwal || k.tgl_masuk) === selectedMobileDate
                 );
                 const selectedDateObj = new Date(selectedMobileDate + 'T00:00:00');
@@ -1072,36 +1102,73 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                          {selectedDaySchedules.map((k) => (
-                            <div
-                              key={k.id}
-                              onClick={() => setSelectedBoasSchedule(k)}
-                              className={`p-3 rounded-xl border transition-all cursor-pointer hover:shadow-xs space-y-1.5 ${getTriaseColorClasses(
-                                k.status_triase
-                              )}`}
-                            >
-                              <div className="flex items-start justify-between gap-1">
-                                <span className="font-extrabold text-xs text-gray-900 truncate">
-                                  {maskPHI(k.nama, isMaskedPHI)}
-                                </span>
-                                <span className="text-[10px] font-mono font-bold bg-white/90 px-1.5 py-0.5 rounded border border-gray-200 shrink-0">
-                                  {k.jam_sesi || '09:00 - 10:00'}
-                                </span>
+                          {selectedDaySchedules.map((k) => {
+                            const isKodeHitam = k.status_triase === 'Kode Hitam';
+                            return (
+                              <div
+                                key={k.id}
+                                onClick={() => setSelectedBoasSchedule(k)}
+                                className={`p-3 rounded-xl border transition-all cursor-pointer hover:shadow-xs space-y-1.5 ${getTriaseColorClasses(
+                                  k.status_triase
+                                )}`}
+                              >
+                                <div className="flex items-start justify-between gap-1">
+                                  <span
+                                    className={`font-extrabold text-xs truncate ${
+                                      isKodeHitam ? 'text-white' : 'text-gray-900'
+                                    }`}
+                                  >
+                                    {maskPHI(k.nama, isMaskedPHI)}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                                      isKodeHitam
+                                        ? 'bg-white text-slate-900 border-slate-200'
+                                        : 'bg-white/90 text-gray-900 border-gray-200'
+                                    }`}
+                                  >
+                                    {k.jam_sesi || '09:00 - 10:00'}
+                                  </span>
+                                </div>
+                                <div
+                                  className={`text-[11px] flex items-center space-x-1.5 ${
+                                    isKodeHitam ? 'text-slate-200' : 'text-gray-700'
+                                  }`}
+                                >
+                                  <User
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isKodeHitam ? 'text-[#E4DA72]' : 'text-[#3E0F8D]'
+                                    }`}
+                                  />
+                                  <span className="truncate">
+                                    PJ: {maskPHI(k.pj_konselor || 'Belum ditentukan', isMaskedPHI)}
+                                  </span>
+                                </div>
+                                <div
+                                  className={`flex items-center justify-between text-[10px] pt-1 border-t ${
+                                    isKodeHitam ? 'border-slate-700' : 'border-purple-200/50'
+                                  }`}
+                                >
+                                  <span
+                                    className={`font-bold px-1.5 py-0.5 rounded border ${
+                                      isKodeHitam
+                                        ? 'bg-slate-950 text-white border-slate-500'
+                                        : 'bg-white/80 text-gray-900 border-gray-200'
+                                    }`}
+                                  >
+                                    {k.status_triase || 'Belum Ditentukan'}
+                                  </span>
+                                  <span
+                                    className={`font-medium ${
+                                      isKodeHitam ? 'text-slate-300' : 'text-gray-600'
+                                    }`}
+                                  >
+                                    {k.online_offline || 'Offline'} • {k.status_sesi || 'Menunggu'}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="text-[11px] text-gray-700 flex items-center space-x-1.5">
-                                <User className="w-3.5 h-3.5 text-[#3E0F8D] shrink-0" />
-                                <span className="truncate">PJ: {maskPHI(k.pj_konselor || 'Belum ditentukan', isMaskedPHI)}</span>
-                              </div>
-                              <div className="flex items-center justify-between text-[10px] pt-1 border-t border-purple-200/50">
-                                <span className="font-bold px-1.5 py-0.2 rounded bg-white/80 border border-gray-200">
-                                  {k.status_triase || 'Belum Ditentukan'}
-                                </span>
-                                <span className="text-gray-600 font-medium">
-                                  {k.online_offline || 'Offline'} • {k.status_sesi || 'Menunggu'}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1359,8 +1426,8 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          void exportRuthWeeklyScheduleToPdf({
+                        onClick={async () => {
+                          await exportRuthWeeklyScheduleToPdf({
                             shifts: week.shifts,
                             weekStartStr: week.weekStartStr,
                             weekEndStr: week.weekEndStr,
@@ -1368,8 +1435,13 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                             downloadedRole: currentUser?.role || 'counselor_ruth',
                             isMaskedPHI,
                             retentionNote: `Diunduh sebelum penghapusan otomatis retensi 1 bulan (${formatDate(week.firstDeletionDateStr)})`,
-                          })
-                        }
+                          });
+                          void logExportAudit({
+                            format: 'PDF',
+                            entityType: 'Jadwal Pengasuh',
+                            details: `Ekspor jadwal mingguan RUTH (PDF) periode ${week.weekStartStr} s/d ${week.weekEndStr} (${week.shifts.length} shift, pengingat retensi)`,
+                          });
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-[#3E0F8D] hover:bg-[#28095E] text-white text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
                       >
                         <Download className="w-3 h-3 text-[#E4DA72]" />
@@ -1377,14 +1449,19 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           exportRuthWeeklyScheduleToCsv({
                             shifts: week.shifts,
                             weekStartStr: week.weekStartStr,
                             weekEndStr: week.weekEndStr,
                             isMaskedPHI,
-                          })
-                        }
+                          });
+                          void logExportAudit({
+                            format: 'CSV',
+                            entityType: 'Jadwal Pengasuh',
+                            details: `Ekspor jadwal mingguan RUTH (CSV) periode ${week.weekStartStr} s/d ${week.weekEndStr} (${week.shifts.length} shift, pengingat retensi)`,
+                          });
+                        }}
                         className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
                       >
                         <FileSpreadsheet className="w-3 h-3 text-emerald-700" />
@@ -1469,16 +1546,23 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
               <button
                 type="button"
                 disabled={weekShifts.length === 0}
-                onClick={() =>
-                  void exportRuthWeeklyScheduleToPdf({
+                onClick={async () => {
+                  const startStr = weekDateStrings[0] || '';
+                  const endStr = weekDateStrings[6] || '';
+                  await exportRuthWeeklyScheduleToPdf({
                     shifts: weekShifts,
-                    weekStartStr: weekDateStrings[0] || '',
-                    weekEndStr: weekDateStrings[6] || '',
+                    weekStartStr: startStr,
+                    weekEndStr: endStr,
                     downloadedBy: currentUser?.name || currentUser?.username || 'Admin RUTH',
                     downloadedRole: currentUser?.role || 'counselor_ruth',
                     isMaskedPHI,
-                  })
-                }
+                  });
+                  void logExportAudit({
+                    format: 'PDF',
+                    entityType: 'Jadwal Pengasuh',
+                    details: `Ekspor jadwal mingguan RUTH (PDF) periode ${startStr} s/d ${endStr} (${weekShifts.length} shift)`,
+                  });
+                }}
                 className="px-2.5 py-1 text-xs font-bold rounded-lg border border-purple-200 bg-purple-50 text-[#3E0F8D] hover:bg-purple-100 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center space-x-1.5 cursor-pointer shadow-2xs"
                 title="Unduh Jadwal Shift Mingguan (PDF)"
               >
@@ -2222,7 +2306,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                     })}
 
                     {/* Render Existing Scheduled Sessions on this Day */}
-                    {penjadwalanKlien
+                    {visiblePenjadwalanKlien
                       .filter((k) => (k.tanggal_jadwal || k.tgl_masuk) === dayTimelineModalDate)
                       .map((sched) => {
                         const [sMin, eMin] = parseTimeRangeToMinutes(sched.jam_sesi || '09:00 - 10:00');
@@ -2521,28 +2605,28 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                       </p>
                     </div>
 
-                    <div>
-                      <h5 className="font-bold text-gray-800 text-xs mb-2 flex items-center justify-between">
-                        <span>Sesi Terjadwal Tanggal Ini:</span>
-                        <span className="text-[11px] font-semibold text-purple-700 bg-purple-100 px-2 py-0.5 rounded-full">
-                          {
-                            penjadwalanKlien.filter(
-                              (k) => (k.tanggal_jadwal || k.tgl_masuk) === dayTimelineModalDate
-                            ).length
-                          } Sesi
-                        </span>
-                      </h5>
+                      <div>
+                        <h5 className="font-bold text-gray-800 text-xs mb-2 flex items-center justify-between">
+                          <span>Sesi Terjadwal Tanggal Ini:</span>
+                          <span className="text-[11px] font-semibold text-purple-700 bg-purple-100 px-2 py-0.5 rounded-full">
+                            {
+                              visiblePenjadwalanKlien.filter(
+                                (k) => (k.tanggal_jadwal || k.tgl_masuk) === dayTimelineModalDate
+                              ).length
+                            } Sesi
+                          </span>
+                        </h5>
 
-                      {penjadwalanKlien.filter(
-                        (k) => (k.tanggal_jadwal || k.tgl_masuk) === dayTimelineModalDate
-                      ).length === 0 ? (
-                        <div className="p-6 text-center bg-gray-50 rounded-xl border border-dashed border-gray-200 text-xs text-gray-500">
-                          Tidak ada jadwal sesi konseling yang tercatat pada tanggal ini.
-                        </div>
-                      ) : (
-                        <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1">
-                          {penjadwalanKlien
-                            .filter((k) => (k.tanggal_jadwal || k.tgl_masuk) === dayTimelineModalDate)
+                        {visiblePenjadwalanKlien.filter(
+                          (k) => (k.tanggal_jadwal || k.tgl_masuk) === dayTimelineModalDate
+                        ).length === 0 ? (
+                          <div className="p-6 text-center bg-gray-50 rounded-xl border border-dashed border-gray-200 text-xs text-gray-500">
+                            Tidak ada jadwal sesi konseling yang tercatat pada tanggal ini.
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1">
+                            {visiblePenjadwalanKlien
+                              .filter((k) => (k.tanggal_jadwal || k.tgl_masuk) === dayTimelineModalDate)
                             .map((sched) => (
                               <div
                                 key={sched.id}

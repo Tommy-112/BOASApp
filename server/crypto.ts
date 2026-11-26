@@ -2,16 +2,17 @@ import crypto from 'node:crypto';
 
 // Cryptographic secret initialization: If in production without explicit env variables,
 // generate runtime random secrets to prevent token forgery using publicly known defaults.
+const normalizeSecret = (val?: string): string => (val ? val.replace(/\s+/g, '') : '');
 const isProd = process.env.NODE_ENV === 'production';
-const SYSTEM_SALT = process.env.SYSTEM_SALT || process.env.SECURITY_SALT || (isProd ? crypto.randomBytes(32).toString('hex') : 'boas-ruth-secure-salt-2026');
-const BACKUP_PASSPHRASE = process.env.BACKUP_PASSPHRASE || 'boas-ruth-backup-key';
-const JWT_SECRET = process.env.JWT_SECRET || process.env.AUTH_SECRET || (isProd ? crypto.randomBytes(32).toString('hex') : SYSTEM_SALT);
+const SYSTEM_SALT = normalizeSecret(process.env.SYSTEM_SALT) || normalizeSecret(process.env.SECURITY_SALT) || (isProd ? crypto.randomBytes(32).toString('hex') : 'boas-ruth-secure-salt-2026');
+const BACKUP_PASSPHRASE = normalizeSecret(process.env.BACKUP_PASSPHRASE) || (isProd ? crypto.randomBytes(32).toString('hex') : 'boas-ruth-backup-key');
+const JWT_SECRET = normalizeSecret(process.env.JWT_SECRET) || normalizeSecret(process.env.AUTH_SECRET) || (isProd ? crypto.randomBytes(32).toString('hex') : SYSTEM_SALT);
 
 // 32-byte key derived deterministically from SYSTEM_SALT for legacy AES-256-GCM decryption
 const PWD_CIPHER_KEY = crypto.scryptSync(SYSTEM_SALT, 'boas-pwd-salt-v1', 32);
 
-if (isProd && (!process.env.JWT_SECRET || !process.env.SYSTEM_SALT)) {
-  console.warn('[SECURITY] Running in production with randomized runtime secrets. Set SYSTEM_SALT and JWT_SECRET env vars for persistent multi-instance tokens.');
+if (isProd && (!normalizeSecret(process.env.JWT_SECRET) || !normalizeSecret(process.env.SYSTEM_SALT) || !normalizeSecret(process.env.BACKUP_PASSPHRASE))) {
+  console.warn('[SECURITY] Running in production with randomized runtime secrets. Set SYSTEM_SALT, JWT_SECRET, and BACKUP_PASSPHRASE env vars.');
 }
 
 /**

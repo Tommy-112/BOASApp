@@ -39,6 +39,7 @@ import {
   exportRuthWeeklyScheduleToPdf,
   exportRuthWeeklyScheduleToCsv
 } from '../../utils/ruthScheduleExport';
+import { logExportAudit } from '../../utils/authFetch';
 import { ArchiveConfirmModal } from '../common/ArchiveConfirmModal';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
@@ -183,6 +184,11 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
       isMaskedPHI,
       retentionNote,
     });
+    void logExportAudit({
+      format: 'PDF',
+      entityType: 'Jadwal Pengasuh',
+      details: `Ekspor jadwal mingguan RUTH (PDF) periode ${startStr} s/d ${endStr} (${shiftsToExport.length} shift)`,
+    });
   };
 
   const handleDownloadWeekCsv = (
@@ -195,6 +201,11 @@ export const JadwalPengasuhView: React.FC<JadwalPengasuhViewProps> = ({
       weekStartStr: startStr,
       weekEndStr: endStr,
       isMaskedPHI,
+    });
+    void logExportAudit({
+      format: 'CSV',
+      entityType: 'Jadwal Pengasuh',
+      details: `Ekspor jadwal mingguan RUTH (CSV) periode ${startStr} s/d ${endStr} (${shiftsToExport.length} shift)`,
     });
   };
 

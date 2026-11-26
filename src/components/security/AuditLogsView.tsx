@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { AppMode, AuditLog, UserAccount } from '../../types';
 import { exportAuditLogsToPdf } from '../../utils/auditPdfExport';
+import { logExportAudit } from '../../utils/authFetch';
 import { SearchFilterBar, FilterColumn, FilterSelect, FilterChip } from '../common/SearchFilterBar';
 
 interface AuditLogsViewProps {
@@ -38,6 +39,7 @@ interface AuditLogsViewProps {
   currentUser?: UserAccount;
   appMode?: AppMode;
   showToast?: (text: string, type?: 'success' | 'error') => void;
+  onBulkDelete?: (ids: string[]) => Promise<void>;
 }
 
 const MONTH_NAMES_ID: { [key: string]: string } = {
@@ -67,9 +69,15 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   currentUser,
   appMode = 'BOAS',
   showToast,
+  onBulkDelete,
 }) => {
   // Folder Navigation State (null = folder grid view, or string ym like '2026-10')
   const [selectedFolderMonth, setSelectedFolderMonth] = useState<string | null>(null);
+
+  // Bulk Selection states
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
   // Table search & filter states
   const [searchTerm, setSearchTerm] = useState('');
@@ -102,15 +110,17 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     { id: 'CREATE', label: 'CREATE (Input Data Baru)', desc: 'Penambahan klien, jadwal, staf' },
     { id: 'UPDATE', label: 'UPDATE (Modifikasi & Edit Data)', desc: 'Perubahan status, edit jadwal, reset password' },
     { id: 'DELETE', label: 'DELETE (Penghapusan Data)', desc: 'Penghapusan berkas, jadwal, akun staf' },
-    { id: 'VIEW', label: 'VIEW (Akses Rekam Data)', desc: 'Melihat rekam data, log audit, laporan' },
-    { id: 'BACKUP', label: 'BACKUP & RESTORE Database', desc: 'Pembuatan cadangan terenkripsi & pemulihan' },
+    { id: 'EXPORT', label: 'EXPORT (Ekspor PDF / CSV / JSON)', desc: 'Unduhan laporan PDF, CSV, dan backup JSON' },
+    { id: 'LOGIN', label: 'LOGIN (Akses Masuk Sistem)', desc: 'Riwayat otentikasi pengguna ke sistem' },
+    { id: 'BACKUP', label: 'BACKUP & RESTORE Database', desc: 'Pembuatan cadangan terenkripsi, pemulihan & cek integritas' },
   ], []);
 
   const [selectedExportActions, setSelectedExportActions] = useState<string[]>([
     'CREATE',
     'UPDATE',
     'DELETE',
-    'VIEW',
+    'EXPORT',
+    'LOGIN',
     'BACKUP',
   ]);
 
@@ -148,11 +158,12 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       const creates = monthLogs.filter((l) => (l.action || l.action_type || '').toUpperCase() === 'CREATE').length;
       const updates = monthLogs.filter((l) => (l.action || l.action_type || '').toUpperCase() === 'UPDATE').length;
       const deletes = monthLogs.filter((l) => (l.action || l.action_type || '').toUpperCase() === 'DELETE').length;
-      const views = monthLogs.filter((l) => {
+      const exports = monthLogs.filter((l) => (l.action || l.action_type || '').toUpperCase() === 'EXPORT').length;
+      const logins = monthLogs.filter((l) => (l.action || l.action_type || '').toUpperCase() === 'LOGIN').length;
+      const backups = monthLogs.filter((l) => {
         const act = (l.action || l.action_type || '').toUpperCase();
-        return act === 'VIEW' || act === 'READ';
+        return act.includes('BACKUP') || act.includes('RESTORE') || act === 'SECURITY_CHECK';
       }).length;
-      const backups = monthLogs.filter((l) => (l.action || l.action_type || '').toUpperCase().includes('BACKUP')).length;
       const latestEntry = monthLogs[0];
       return {
         monthKey: ym,
@@ -161,7 +172,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         creates,
         updates,
         deletes,
-        views,
+        exports,
+        logins,
         backups,
         latestEntry,
       };
@@ -204,7 +216,11 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         entity.includes(term) ||
         details.includes(term);
 
-      const matchesAction = filterAction === 'ALL' || action === filterAction.toUpperCase();
+      const matchesAction =
+        filterAction === 'ALL' ||
+        (filterAction === 'BACKUP'
+          ? action.includes('BACKUP') || action.includes('RESTORE') || action === 'SECURITY_CHECK'
+          : action === filterAction.toUpperCase());
 
       let matchesMonth = true;
       if (targetMonth && log.timestamp) {
@@ -285,7 +301,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       const act = (log.action || log.action_type || '').toUpperCase();
       const matchesAction = selectedExportActions.some((allowed) => {
         if (allowed === 'VIEW') return act === 'VIEW' || act === 'READ';
-        if (allowed === 'BACKUP') return act.includes('BACKUP') || act.includes('RESTORE');
+        if (allowed === 'BACKUP') return act.includes('BACKUP') || act.includes('RESTORE') || act === 'SECURITY_CHECK';
         return act === allowed;
       });
       if (!matchesAction) return false;
@@ -308,7 +324,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   }, [rangeType, selectedExportMonth, customStartDate, customEndDate]);
 
   const getActionBadge = (action?: string) => {
-    const act = (action || 'VIEW').toUpperCase();
+    const act = (action || 'UPDATE').toUpperCase();
     switch (act) {
       case 'CREATE':
         return { bg: 'bg-emerald-100 text-emerald-800 border-emerald-300', icon: PlusCircle };
@@ -316,6 +332,12 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         return { bg: 'bg-blue-100 text-blue-800 border-blue-300', icon: Edit2 };
       case 'DELETE':
         return { bg: 'bg-red-100 text-red-800 border-red-300', icon: Trash2 };
+      case 'EXPORT':
+        return { bg: 'bg-indigo-100 text-indigo-800 border-indigo-300', icon: Download };
+      case 'LOGIN':
+        return { bg: 'bg-purple-100 text-[#3E0F8D] border-purple-300', icon: ShieldCheck };
+      case 'SECURITY_CHECK':
+        return { bg: 'bg-teal-100 text-teal-800 border-teal-300', icon: ShieldCheck };
       case 'VIEW':
       case 'READ':
         return { bg: 'bg-purple-100 text-[#3E0F8D] border-purple-300', icon: Eye };
@@ -385,6 +407,12 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         showToast?.(`File JSON Audit (${exportCandidateLogs.length} data) berhasil diunduh!`, 'success');
       }
 
+      void logExportAudit({
+        format: exportFormat === 'pdf' ? 'PDF' : 'JSON',
+        entityType: 'Audit Trail',
+        details: `Ekspor laporan Audit Trail (${exportFormat.toUpperCase()}) periode ${exportPeriodLabel} — ${exportCandidateLogs.length} entri`,
+      });
+
       setIsExportModalOpen(false);
     } catch (err: any) {
       console.error('Error generating export:', err);
@@ -419,6 +447,139 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     }
   };
 
+  // Sync selectedIds when logs update
+  React.useEffect(() => {
+    const validIds = new Set((logs || []).map((l) => l.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [logs]);
+
+  const toggleSelectLog = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const getMonthLogIds = (ym: string) =>
+    (logs || []).filter((l) => l?.timestamp && l.timestamp.slice(0, 7) === ym).map((l) => l.id);
+
+  const toggleSelectMonthFolder = (ym: string) => {
+    const monthIds = getMonthLogIds(ym);
+    if (monthIds.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = monthIds.every((id) => next.has(id));
+      if (allSelected) {
+        monthIds.forEach((id) => next.delete(id));
+      } else {
+        monthIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const visibleScopeIds = useMemo(() => {
+    if (selectedFolderMonth) {
+      return filteredLogs.map((l) => l.id);
+    }
+    const visibleMonths = new Set(filteredFolderSummaries.map((f) => f.monthKey));
+    return (logs || [])
+      .filter((l) => l?.timestamp && visibleMonths.has(l.timestamp.slice(0, 7)))
+      .map((l) => l.id);
+  }, [selectedFolderMonth, filteredLogs, filteredFolderSummaries, logs]);
+
+  const allVisibleSelected =
+    visibleScopeIds.length > 0 && visibleScopeIds.every((id) => selectedIds.has(id));
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleScopeIds.forEach((id) => next.delete(id));
+      } else {
+        visibleScopeIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const selectedLogObjects = useMemo(
+    () => (logs || []).filter((l) => selectedIds.has(l.id)),
+    [logs, selectedIds]
+  );
+
+  const handleBulkExportSelected = async (fmt: 'pdf' | 'json') => {
+    if (selectedLogObjects.length === 0) return;
+    setIsExporting(true);
+    try {
+      const periodLabel = `${selectedLogObjects.length} Entri Terpilih`;
+      if (fmt === 'pdf') {
+        await exportAuditLogsToPdf({
+          logs: selectedLogObjects,
+          module: exportHeaderModule,
+          title: 'LAPORAN AUDIT TRAIL TERPILIH SISTEM',
+          periodLabel,
+          downloadedBy: currentUser?.name || 'Administrator',
+          downloadedRole: currentUser?.role === 'admin' ? 'Head Admin' : (currentUser?.role || 'admin'),
+        });
+        showToast?.(`PDF ${selectedLogObjects.length} log audit terpilih berhasil diunduh!`, 'success');
+      } else {
+        const payload = {
+          judul: 'Laporan Audit Trail Terpilih',
+          yayasan: 'Sistem Informasi Terpadu Yayasan BOAS & Yayasan RUTH',
+          periode: periodLabel,
+          tanggal_unduh: new Date().toISOString(),
+          diunduh_oleh: currentUser?.name || 'Administrator',
+          total_entri: selectedLogObjects.length,
+          data: selectedLogObjects,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `audit-trail-selected-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast?.(`JSON ${selectedLogObjects.length} log audit terpilih berhasil diunduh!`, 'success');
+      }
+      void logExportAudit({
+        format: fmt === 'pdf' ? 'PDF' : 'JSON',
+        entityType: 'Audit Trail',
+        details: `Ekspor ${selectedLogObjects.length} entri Audit Trail terpilih (${fmt.toUpperCase()})`,
+      });
+    } catch (err: any) {
+      showToast?.(`Gagal mengekspor log terpilih: ${err?.message || 'Error'}`, 'error');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!onBulkDelete || selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    setIsBulkDeleting(true);
+    try {
+      await onBulkDelete(ids);
+      setSelectedIds(new Set());
+      setIsBulkDeleteConfirmOpen(false);
+    } catch (err: any) {
+      showToast?.(err?.message || 'Gagal menghapus log audit terpilih', 'error');
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Banner */}
@@ -441,8 +602,51 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             </p>
           </div>
 
-          {/* Primary Action Button Kept on the top */}
-          <div className="flex items-center space-x-2 shrink-0">
+          {/* Primary Action Buttons Kept on the top */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {selectedIds.size > 0 && (
+              <>
+                <button
+                  id="btn-audit-bulk-export-pdf"
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => handleBulkExportSelected('pdf')}
+                  className="flex items-center space-x-1 px-3 py-2.5 text-xs font-bold text-[#3E0F8D] bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                  title={`Unduh PDF (${selectedIds.size} dipilih)`}
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>PDF ({selectedIds.size})</span>
+                </button>
+                <button
+                  id="btn-audit-bulk-export-json"
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => handleBulkExportSelected('json')}
+                  className="flex items-center space-x-1 px-3 py-2.5 text-xs font-bold text-[#3E0F8D] bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                  title={`Unduh JSON (${selectedIds.size} dipilih)`}
+                >
+                  <FileCode className="w-4 h-4" />
+                  <span>JSON ({selectedIds.size})</span>
+                </button>
+              </>
+            )}
+            {onBulkDelete && (
+              <button
+                id="btn-audit-bulk-delete"
+                type="button"
+                disabled={selectedIds.size === 0 || isBulkDeleting}
+                onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                className={`flex items-center space-x-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-all ${
+                  selectedIds.size > 0
+                    ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-xs cursor-pointer'
+                    : 'bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed'
+                }`}
+                title={selectedIds.size > 0 ? `Hapus permanen ${selectedIds.size} log terpilih` : 'Centang log di samping untuk menghapus'}
+              >
+                <Trash2 className="w-4 h-4" />
+                {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
+              </button>
+            )}
             <button
               id="btn-export-audit-logs"
               type="button"
@@ -486,7 +690,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                     { label: 'CREATE (Input Data Baru)', value: 'CREATE' },
                     { label: 'UPDATE (Modifikasi Data)', value: 'UPDATE' },
                     { label: 'DELETE (Penghapusan)', value: 'DELETE' },
-                    { label: 'VIEW (Akses Rekam Data)', value: 'VIEW' },
+                    { label: 'EXPORT (Ekspor PDF / CSV / JSON)', value: 'EXPORT' },
+                    { label: 'LOGIN (Akses Masuk Sistem)', value: 'LOGIN' },
                     { label: 'BACKUP & RESTORE', value: 'BACKUP' },
                   ]}
                 />
@@ -535,11 +740,25 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       {/* ========================================================================= */}
       {!selectedFolderMonth && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider flex items-center space-x-2">
-              <FolderOpen className="w-4 h-4 text-[#3E0F8D]" />
-              <span>Daftar Folder Arsip Audit Bulanan</span>
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-3">
+              {visibleScopeIds.length > 0 && (
+                <label className="flex items-center space-x-2 text-xs font-bold text-[#3E0F8D] bg-white px-3 py-1.5 rounded-xl border border-purple-200 cursor-pointer select-none">
+                  <input
+                    id="checkbox-audit-select-all-folders"
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer"
+                  />
+                  <span>Pilih Semua</span>
+                </label>
+              )}
+              <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider flex items-center space-x-2">
+                <FolderOpen className="w-4 h-4 text-[#3E0F8D]" />
+                <span>Daftar Folder Arsip Audit Bulanan</span>
+              </h3>
+            </div>
             <span className="text-xs text-gray-500">
               Folder dibuat otomatis per bulan • Klik folder untuk membuka rincian log audit
             </span>
@@ -548,19 +767,38 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredFolderSummaries.map((summary) => {
               const isCurrent = summary.monthKey === currentYM;
+              const monthIds = getMonthLogIds(summary.monthKey);
+              const selectedInMonth = monthIds.filter((id) => selectedIds.has(id)).length;
+              const allInMonthSelected = monthIds.length > 0 && selectedInMonth === monthIds.length;
 
               return (
                 <div
                   key={summary.monthKey}
                   id={`folder-audit-card-${summary.monthKey}`}
-                  className="bg-white rounded-2xl border border-gray-200 hover:border-[#3E0F8D] hover:shadow-md transition-all p-5 flex flex-col justify-between group cursor-pointer"
+                  className={`bg-white rounded-2xl border transition-all p-5 flex flex-col justify-between group cursor-pointer ${
+                    allInMonthSelected
+                      ? 'border-[#3E0F8D] ring-2 ring-[#9564DD]/30 shadow-md'
+                      : 'border-gray-200 hover:border-[#3E0F8D] hover:shadow-md'
+                  }`}
                   onClick={() => setSelectedFolderMonth(summary.monthKey)}
                 >
                   <div>
-                    {/* Top row: folder icon + TOP RIGHT OPTION FOR DOWNLOADING AUDIT */}
+                    {/* Top row: always-visible checkbox + folder icon + TOP RIGHT DOWNLOAD AUDIT */}
                     <div className="flex items-start justify-between">
-                      <div className="p-3 rounded-xl bg-purple-50 group-hover:bg-[#3E0F8D] text-[#3E0F8D] group-hover:text-white transition-colors">
-                        <Folder className="w-6 h-6" />
+                      <div className="flex items-center space-x-2">
+                        <div onClick={(e) => e.stopPropagation()} className="flex items-center">
+                          <input
+                            type="checkbox"
+                            checked={allInMonthSelected}
+                            disabled={monthIds.length === 0}
+                            onChange={() => toggleSelectMonthFolder(summary.monthKey)}
+                            aria-label={`Pilih folder audit ${summary.label}`}
+                            className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer disabled:opacity-40"
+                          />
+                        </div>
+                        <div className="p-3 rounded-xl bg-purple-50 group-hover:bg-[#3E0F8D] text-[#3E0F8D] group-hover:text-white transition-colors">
+                          <Folder className="w-6 h-6" />
+                        </div>
                       </div>
 
                       {/* Top right download button + badge */}
@@ -581,7 +819,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                             ? 'bg-amber-100 text-amber-900 border border-amber-200' 
                             : 'bg-purple-100 text-[#3E0F8D]'
                         }`}>
-                          {summary.totalLogs} Log
+                          {selectedInMonth > 0 ? `${selectedInMonth}/` : ''}{summary.totalLogs} Log
                         </span>
                       </div>
                     </div>
@@ -613,9 +851,19 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                           {summary.deletes} Delete
                         </span>
                       )}
-                      {summary.views > 0 && (
+                      {summary.exports > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
+                          {summary.exports} Export
+                        </span>
+                      )}
+                      {summary.logins > 0 && (
                         <span className="px-2 py-0.5 rounded-md bg-purple-50 text-[#3E0F8D] border border-purple-200 font-medium">
-                          {summary.views} View
+                          {summary.logins} Login
+                        </span>
+                      )}
+                      {summary.backups > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                          {summary.backups} Backup
                         </span>
                       )}
                     </div>
@@ -677,8 +925,51 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               </div>
             </div>
 
-            {/* Top Right Option in Folder Header for Downloading Audit */}
-            <div className="flex items-center space-x-2">
+            {/* Top Right Trash & Export Icons + Download Audit in Folder Header */}
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedIds.size > 0 && (
+                <>
+                  <button
+                    id="btn-folder-audit-bulk-export-pdf"
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => handleBulkExportSelected('pdf')}
+                    className="flex items-center space-x-1 px-2.5 py-2 text-xs font-bold text-[#3E0F8D] bg-white hover:bg-purple-100 border border-purple-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                    title={`Unduh PDF (${selectedIds.size} dipilih)`}
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>PDF ({selectedIds.size})</span>
+                  </button>
+                  <button
+                    id="btn-folder-audit-bulk-export-json"
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => handleBulkExportSelected('json')}
+                    className="flex items-center space-x-1 px-2.5 py-2 text-xs font-bold text-[#3E0F8D] bg-white hover:bg-purple-100 border border-purple-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                    title={`Unduh JSON (${selectedIds.size} dipilih)`}
+                  >
+                    <FileCode className="w-3.5 h-3.5" />
+                    <span>JSON ({selectedIds.size})</span>
+                  </button>
+                </>
+              )}
+              {onBulkDelete && (
+                <button
+                  id="btn-folder-audit-bulk-delete"
+                  type="button"
+                  disabled={selectedIds.size === 0 || isBulkDeleting}
+                  onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                  className={`flex items-center space-x-1.5 px-2.5 py-2 rounded-xl text-xs font-bold border transition-all ${
+                    selectedIds.size > 0
+                      ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-xs cursor-pointer'
+                      : 'bg-white text-gray-400 border-purple-200 cursor-not-allowed'
+                  }`}
+                  title={selectedIds.size > 0 ? `Hapus permanen ${selectedIds.size} log terpilih` : 'Centang log di bawah untuk menghapus'}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
+                </button>
+              )}
               <button
                 id="btn-download-active-folder-audit"
                 type="button"
@@ -697,6 +988,17 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-purple-50 text-[#3E0F8D] font-bold border-b border-purple-100">
+                    <th className="p-3.5 w-10 text-center">
+                      <input
+                        id="btn-audit-select-all"
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        disabled={filteredLogs.length === 0}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="Pilih semua log di folder ini"
+                        className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer"
+                      />
+                    </th>
                     <th className="p-3.5">Waktu (WIB)</th>
                     <th className="p-3.5">Aksi</th>
                     <th className="p-3.5">Aktor & Peran</th>
@@ -707,7 +1009,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                 <tbody className="divide-y divide-gray-100 text-gray-700">
                   {filteredLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="p-8 text-center text-gray-500">
+                      <td colSpan={6} className="p-8 text-center text-gray-500">
                         <p className="font-semibold text-gray-600">Tidak ada log aktivitas audit pada folder bulan ini yang sesuai filter.</p>
                         <p className="text-xs text-gray-400 mt-1">Coba sesuaikan kata kunci pencarian atau tipe aksi.</p>
                       </td>
@@ -719,8 +1021,23 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                       const Icon = actionInfo.icon;
                       const entityName = log.entity || log.entity_type || 'Sistem';
                       const recordId = log.entity_id || log.record_id;
+                      const isRowChecked = selectedIds.has(log.id);
                       return (
-                        <tr key={log.id} className="hover:bg-gray-50 transition-colors">
+                        <tr
+                          key={log.id}
+                          className={`transition-colors ${
+                            isRowChecked ? 'bg-purple-50/70' : 'hover:bg-gray-50'
+                          }`}
+                        >
+                          <td className="p-3.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isRowChecked}
+                              onChange={() => toggleSelectLog(log.id)}
+                              aria-label={`Pilih log ${log.id}`}
+                              className="w-4 h-4 rounded text-[#3E0F8D] focus:ring-[#9564DD] border-gray-300 cursor-pointer"
+                            />
+                          </td>
                           <td className="p-3.5 font-mono text-[11px] text-gray-500 whitespace-nowrap">
                             {new Date(log.timestamp).toLocaleString('id-ID')}
                           </td>
@@ -975,7 +1292,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                       const countInCandidateLogs = (logs || []).filter((l) => {
                         const act = (l.action || l.action_type || '').toUpperCase();
                         if (actionOpt.id === 'VIEW') return act === 'VIEW' || act === 'READ';
-                        if (actionOpt.id === 'BACKUP') return act.includes('BACKUP') || act.includes('RESTORE');
+                        if (actionOpt.id === 'BACKUP') return act.includes('BACKUP') || act.includes('RESTORE') || act === 'SECURITY_CHECK';
                         return act === actionOpt.id;
                       }).length;
 
@@ -1043,7 +1360,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                     <span className="text-gray-400">Tipe Aksi Terpilih:</span>{' '}
                     <strong className="text-[#3E0F8D]">
                       {selectedExportActions.length === AUDIT_ACTION_OPTIONS.length
-                        ? 'Semua Tipe Aksi (CREATE, UPDATE, DELETE, VIEW, BACKUP)'
+                        ? 'Semua Tipe Aksi (CREATE, UPDATE, DELETE, EXPORT, LOGIN, BACKUP)'
                         : selectedExportActions.length === 0
                         ? 'Belum Ada Dipilih'
                         : selectedExportActions.join(', ')}
@@ -1075,6 +1392,65 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                     ? 'Menyiapkan Unduhan...'
                     : `Unduh Laporan (${exportFormat.toUpperCase()})`}
                 </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Audit Logs Confirmation Modal */}
+      {isBulkDeleteConfirmOpen && (
+        <div
+          id="audit-bulk-delete-modal"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-gray-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 rounded-xl bg-red-100 text-red-600">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-gray-900 leading-tight">
+                    Hapus Permanen {selectedIds.size} Log Audit
+                  </h3>
+                  <span className="text-xs text-gray-500">Khusus Head Admin</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkDeleteConfirmOpen(false)}
+                disabled={isBulkDeleting}
+                className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-700 leading-relaxed">
+              Apakah Anda yakin ingin menghapus secara permanen{' '}
+              <strong className="text-red-700">{selectedIds.size} entri log audit terpilih</strong> dari database?
+              Tindakan ini tidak dapat dibatalkan.
+            </p>
+
+            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setIsBulkDeleteConfirmOpen(false)}
+                disabled={isBulkDeleting}
+                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                id="btn-confirm-audit-bulk-delete"
+                type="button"
+                onClick={handleConfirmBulkDelete}
+                disabled={isBulkDeleting}
+                className="flex items-center space-x-1.5 px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isBulkDeleting ? 'Menghapus...' : `Ya, Hapus (${selectedIds.size})`}</span>
               </button>
             </div>
           </div>

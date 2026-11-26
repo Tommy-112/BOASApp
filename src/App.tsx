@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
 import { HamburgerMenuDrawer } from './components/HamburgerMenuDrawer';
 import { KonselorAccountInfoModal } from './components/boas/KonselorAccountInfoModal';
+import { setAuthToken, getAuthToken, clearAuthToken } from './utils/authFetch';
 
 const PenjadwalanKlienView = lazy(() => import('./components/boas/PenjadwalanKlienView').then((m) => ({ default: m.PenjadwalanKlienView })));
 const DaftarKonselorView = lazy(() => import('./components/boas/DaftarKonselorView').then((m) => ({ default: m.DaftarKonselorView })));
@@ -216,18 +217,16 @@ export default function App() {
   }, [currentUser, activeTab]);
 
   const authFetch = useCallback((url: string, init?: RequestInit) => {
-    const token = localStorage.getItem('boas_auth_token');
+    const token = getAuthToken();
     const existingHeaders = (init?.headers || {}) as Record<string, string>;
     const headers: Record<string, string> = {
       ...existingHeaders,
-      'x-user-role': currentUser.role,
-      'x-user-id': currentUser.id,
     };
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
     return fetch(url, { ...init, headers });
-  }, [currentUser.role, currentUser.id]);
+  }, []);
 
   // Fetch all initial data from backend API based on user role permissions
   const loadData = useCallback(async () => {
@@ -345,7 +344,7 @@ export default function App() {
 
       if (res.ok && data.success && data.user) {
         if (data.token) {
-          localStorage.setItem('boas_auth_token', data.token);
+          setAuthToken(data.token);
         }
         const loggedInUser: UserAccount = {
           ...data.user,
@@ -372,7 +371,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('boas_auth_token');
+    clearAuthToken();
     setIsAuthenticated(false);
     setCurrentUser(emptyUser);
     setAvailableUsers([]);
@@ -451,7 +450,7 @@ export default function App() {
     if (isBoasCounselorUser(currentUser)) {
       const counselorAllowedTabs: ActiveTab[] = ['dashboard', 'laporan-sesi-konseling'];
       if (!counselorAllowedTabs.includes(tab)) {
-        showToast('Akses Ditolak: Konselor BOAS hanya memiliki akses ke Dashboard Kalender & Laporan Sesi Konseling', 'error');
+        showToast('Akses Ditolak: Konselor BOAS hanya memiliki akses ke Dashboard Kalender & Laporan Konseling', 'error');
         return;
       }
       setActiveTab(tab);
@@ -731,6 +730,26 @@ export default function App() {
     }
   };
 
+  const handleEditFolder = async (folderId: string, updates: any) => {
+    try {
+      const res = await authFetch(`/api/boas/folders-klien/${folderId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates, actor: currentUser }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showToast(data?.error || 'Gagal memperbarui pengaturan folder klien', 'error');
+        return;
+      }
+      setFoldersKlien((prev) => prev.map((f) => (f.id === folderId ? data.data : f)));
+      showToast('Pengaturan akses folder berhasil diperbarui');
+      loadData();
+    } catch (err) {
+      showToast('Gagal memperbarui pengaturan folder klien', 'error');
+    }
+  };
+
   const handleDeleteFolder = async (folderId: string) => {
     try {
       const res = await authFetch(`/api/boas/folders-klien/${folderId}`, {
@@ -749,7 +768,7 @@ export default function App() {
     }
   };
 
-  // Laporan Sesi Konseling
+  // Laporan Konseling
   const handleAddLaporanSesi = async (item: any) => {
     try {
       const res = await authFetch('/api/boas/laporan-sesi-konseling', {
@@ -760,7 +779,7 @@ export default function App() {
       const data = await res.json();
       if (data.success) {
         setLaporanSesiKonseling((prev) => [data.data, ...prev]);
-        showToast('Laporan Sesi Konseling berhasil disimpan ke folder klien');
+        showToast('Laporan Konseling berhasil disimpan ke folder klien');
         loadData();
       }
     } catch (err) {
@@ -1117,12 +1136,92 @@ export default function App() {
         showToast('Data arsip telah dihapus secara permanen.');
         await loadData();
       } else {
-        throw new Error(data.message || 'Gagal menghapus permanen');
+        throw new Error(data.error || data.message || 'Gagal menghapus permanen');
       }
     } catch (err: any) {
       showToast(err.message || 'Gagal menghapus item secara permanen', 'error');
       throw err;
     }
+  };
+
+  const handleBulkRestoreBoas = async (ids: string[]) => {
+    const res = await authFetch('/api/boas/arsip/bulk-restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      const msg = data.error || data.message || 'Gagal memulihkan data terpilih';
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+    showToast(`${data.restoredCount ?? ids.length} data berhasil dipulihkan dari Arsip BOAS!`);
+    await loadData();
+  };
+
+  const handleBulkPermanentDeleteBoas = async (ids: string[]) => {
+    const res = await authFetch('/api/boas/arsip/bulk-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      const msg = data.error || data.message || 'Gagal menghapus permanen data terpilih';
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+    showToast(`${data.deletedCount ?? ids.length} data arsip BOAS telah dihapus permanen.`);
+    await loadData();
+  };
+
+  const handleBulkRestoreRuth = async (ids: string[]) => {
+    const res = await authFetch('/api/ruth/arsip/bulk-restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      const msg = data.error || data.message || 'Gagal memulihkan data terpilih';
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+    showToast(`${data.restoredCount ?? ids.length} data berhasil dipulihkan dari Arsip RUTH!`);
+    await loadData();
+  };
+
+  const handleBulkPermanentDeleteRuth = async (ids: string[]) => {
+    const res = await authFetch('/api/ruth/arsip/bulk-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      const msg = data.error || data.message || 'Gagal menghapus permanen data terpilih';
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+    showToast(`${data.deletedCount ?? ids.length} data arsip RUTH telah dihapus permanen.`);
+    await loadData();
+  };
+
+  const handleBulkDeleteAuditLogs = async (ids: string[]) => {
+    const res = await authFetch('/api/security/audit-logs/bulk-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      const msg = data.error || data.message || 'Gagal menghapus log audit terpilih';
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+    showToast(`${data.deletedCount ?? ids.length} entri audit log telah dihapus permanen.`);
+    await loadData();
   };
 
   // --- Security API Operations (Admin Only) ---
@@ -1565,6 +1664,7 @@ export default function App() {
                 penjadwalanKlien={penjadwalanKlien}
                 daftarKonselor={daftarKonselor}
                 onAddFolder={handleAddFolder}
+                onEditFolder={handleEditFolder}
                 onDeleteFolder={handleDeleteFolder}
                 onAdd={handleAddLaporanSesi}
                 onEdit={handleEditLaporanSesi}
@@ -1595,6 +1695,8 @@ export default function App() {
                 archivedItems={archivedBoas}
                 onRestore={handleRestoreBoas}
                 onPermanentDelete={handlePermanentDeleteBoas}
+                onBulkRestore={handleBulkRestoreBoas}
+                onBulkPermanentDelete={handleBulkPermanentDeleteBoas}
                 isMaskedPHI={isMaskedPHI}
               />
             )}
@@ -1646,6 +1748,8 @@ export default function App() {
                 archivedItems={archivedRuth}
                 onRestore={handleRestoreRuth}
                 onPermanentDelete={handlePermanentDeleteRuth}
+                onBulkRestore={handleBulkRestoreRuth}
+                onBulkPermanentDelete={handleBulkPermanentDeleteRuth}
                 isMaskedPHI={isMaskedPHI}
               />
             )}
@@ -1672,7 +1776,13 @@ export default function App() {
             )}
 
             {activeTab === 'audit-logs' && currentUser.role === 'admin' && (
-              <AuditLogsView logs={auditLogs} currentUser={currentUser} appMode={appMode} showToast={showToast} />
+              <AuditLogsView
+                logs={auditLogs}
+                currentUser={currentUser}
+                appMode={appMode}
+                showToast={showToast}
+                onBulkDelete={handleBulkDeleteAuditLogs}
+              />
             )}
             </div>
           </Suspense>

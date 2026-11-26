@@ -249,7 +249,7 @@ export const CreateLinkedAccountModal: React.FC<CreateLinkedAccountModalProps> =
               onChange={(e) => setRole(e.target.value as UserRole)}
               className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
             >
-              <option value="boas_counselor">Konselor BOAS (Dashboard &amp; Laporan Sesi Konseling)</option>
+              <option value="boas_counselor">Konselor BOAS (Dashboard &amp; Laporan Konseling)</option>
               {isHeadAdmin && (
                 <>
                   <option value="counselor">Konselor Terpadu (BOAS &amp; RUTH)</option>
