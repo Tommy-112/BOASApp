@@ -1,11 +1,118 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Search, 
   SlidersHorizontal, 
   X, 
   RotateCcw,
-  Check
+  History,
+  Trash2
 } from 'lucide-react';
+import {
+  clearSearchHistory,
+  getActiveSearchContext,
+  getSearchHistory,
+  isBoasOrRuthTab,
+  MAX_SEARCH_HISTORY,
+  recordSearchHistory,
+  removeSearchHistoryItem,
+  SEARCH_HISTORY_EVENT,
+  SearchHistoryEntry,
+} from '../../utils/searchHistory';
+
+export interface SearchHistoryDropdownProps {
+  isOpen: boolean;
+  userKey?: string;
+  onSelectQuery: (entry: SearchHistoryEntry) => void;
+}
+
+export const SearchHistoryDropdown: React.FC<SearchHistoryDropdownProps> = ({
+  isOpen,
+  userKey,
+  onSelectQuery,
+}) => {
+  const [entries, setEntries] = useState<SearchHistoryEntry[]>(() =>
+    getSearchHistory(userKey)
+  );
+
+  useEffect(() => {
+    const sync = () => setEntries(getSearchHistory(userKey));
+    sync();
+    window.addEventListener(SEARCH_HISTORY_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(SEARCH_HISTORY_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [userKey, isOpen]);
+
+  if (!isOpen || entries.length === 0) return null;
+
+  return (
+    <div
+      onMouseDown={(e) => e.preventDefault()}
+      className="absolute left-0 right-0 top-full mt-1.5 z-40 bg-white border border-purple-200 rounded-xl shadow-lg overflow-hidden"
+    >
+      <div className="px-3 py-2 bg-purple-50/70 border-b border-purple-100 flex items-center justify-between gap-2">
+        <div className="flex items-center space-x-1.5">
+          <History className="w-3.5 h-3.5 text-[#3E0F8D]" />
+          <span className="text-[11px] font-bold text-slate-700">
+            Riwayat Pencarian Terakhir
+          </span>
+          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-[#3E0F8D]">
+            {entries.length}/{MAX_SEARCH_HISTORY}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => clearSearchHistory(userKey)}
+          className="inline-flex items-center space-x-1 text-[11px] font-semibold text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
+        >
+          <Trash2 className="w-3 h-3" />
+          <span>Hapus</span>
+        </button>
+      </div>
+
+      <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+        {entries.map((entry) => (
+          <div
+            key={`${entry.query}-${entry.module}-${entry.tab}`}
+            className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-purple-50/50 transition-colors"
+          >
+            <button
+              type="button"
+              onClick={() => onSelectQuery(entry)}
+              className="flex-1 min-w-0 flex items-center space-x-2 text-left cursor-pointer"
+            >
+              <span
+                className={`text-[9px] font-black px-1.5 py-0.5 rounded shrink-0 ${
+                  entry.module === 'BOAS'
+                    ? 'bg-purple-100 text-[#3E0F8D]'
+                    : 'bg-emerald-100 text-emerald-700'
+                }`}
+              >
+                {entry.module}
+              </span>
+              <span className="text-xs font-semibold text-slate-800 truncate">
+                {entry.query}
+              </span>
+              <span className="text-[10px] text-slate-400 truncate shrink-0">
+                • {entry.tabLabel}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => removeSearchHistoryItem(entry.query, userKey)}
+              title="Hapus dari riwayat"
+              className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 export interface FilterChip {
   key: string;
@@ -39,6 +146,37 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
   title = 'Filter Pencarian',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const lastRecordedRef = useRef<string>('');
+
+  const ctx = getActiveSearchContext();
+  const canUseHistory = isBoasOrRuthTab(ctx.tab);
+
+  const commitSearchToHistory = (rawValue: string) => {
+    const clean = rawValue.trim();
+    if (clean.length < 2) return;
+    const currentCtx = getActiveSearchContext();
+    if (!isBoasOrRuthTab(currentCtx.tab)) return;
+    if (lastRecordedRef.current === clean.toLowerCase()) return;
+    lastRecordedRef.current = clean.toLowerCase();
+    recordSearchHistory({
+      query: clean,
+      module: currentCtx.module,
+      tab: currentCtx.tab,
+    });
+  };
+
+  useEffect(() => {
+    const clean = searchTerm.trim();
+    if (clean.length < 2) {
+      if (!clean) lastRecordedRef.current = '';
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      commitSearchToHistory(clean);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
 
   return (
     <div className="space-y-3">
@@ -52,7 +190,23 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
             type="text"
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
+            onFocus={() => {
+              if (canUseHistory) setIsHistoryOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitSearchToHistory(searchTerm);
+                setIsHistoryOpen(false);
+              } else if (e.key === 'Escape') {
+                setIsHistoryOpen(false);
+              }
+            }}
+            onBlur={() => {
+              commitSearchToHistory(searchTerm);
+              setIsHistoryOpen(false);
+            }}
             placeholder={searchPlaceholder}
+            autoComplete="off"
             className="w-full pl-10 pr-9 py-2.5 bg-white focus:bg-white border border-slate-200 rounded-xl text-xs sm:text-sm font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3E0F8D]/20 focus:border-[#3E0F8D] transition-all shadow-xs"
           />
           {searchTerm && (
@@ -64,6 +218,23 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          )}
+          {canUseHistory && (
+            <SearchHistoryDropdown
+              isOpen={isHistoryOpen}
+              userKey={ctx.userKey}
+              onSelectQuery={(entry) => {
+                lastRecordedRef.current = entry.query.trim().toLowerCase();
+                onSearchChange(entry.query);
+                recordSearchHistory({
+                  query: entry.query,
+                  module: entry.module,
+                  tab: entry.tab,
+                  tabLabel: entry.tabLabel,
+                });
+                setIsHistoryOpen(false);
+              }}
+            />
           )}
         </div>
 

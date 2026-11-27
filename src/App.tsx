@@ -3,6 +3,7 @@ import { Navbar } from './components/Navbar';
 import { HamburgerMenuDrawer } from './components/HamburgerMenuDrawer';
 import { KonselorAccountInfoModal } from './components/boas/KonselorAccountInfoModal';
 import { setAuthToken, getAuthToken, clearAuthToken } from './utils/authFetch';
+import { setActiveSearchContext } from './utils/searchHistory';
 
 const PenjadwalanKlienView = lazy(() => import('./components/boas/PenjadwalanKlienView').then((m) => ({ default: m.PenjadwalanKlienView })));
 const DaftarKonselorView = lazy(() => import('./components/boas/DaftarKonselorView').then((m) => ({ default: m.DaftarKonselorView })));
@@ -215,6 +216,14 @@ export default function App() {
       setActiveTab('dashboard');
     }
   }, [currentUser, activeTab]);
+
+  useEffect(() => {
+    setActiveSearchContext({
+      userKey: currentUser?.id || currentUser?.username || 'guest',
+      module: appMode,
+      tab: activeTab,
+    });
+  }, [currentUser?.id, currentUser?.username, appMode, activeTab]);
 
   const authFetch = useCallback((url: string, init?: RequestInit) => {
     const token = getAuthToken();
@@ -492,6 +501,12 @@ export default function App() {
     if (tab === 'audit-logs' && !isSuperAdmin) {
       showToast('Akses Ditolak: Audit Trail hanya dapat diakses oleh Head Admin.', 'error');
       return;
+    }
+
+    if (boasTabs.includes(tab) && appMode !== 'BOAS') {
+      setAppMode('BOAS');
+    } else if (ruthTabs.includes(tab) && appMode !== 'RUTH') {
+      setAppMode('RUTH');
     }
 
     setActiveTab(tab);

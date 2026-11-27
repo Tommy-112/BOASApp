@@ -54,6 +54,8 @@ import {
   TipeKlien,
   StatusTriase
 } from '../../types';
+import { SearchHistoryDropdown } from '../common/SearchFilterBar';
+import { recordSearchHistory } from '../../utils/searchHistory';
 import {
   computeBaby24HourCoverage,
   parseTimeRangeToMinutes,
@@ -130,6 +132,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   });
   const [agendaSearch, setAgendaSearch] = useState<string>('');
+  const [isAgendaHistoryOpen, setIsAgendaHistoryOpen] = useState<boolean>(false);
   const [timelineModalMobileTab, setTimelineModalMobileTab] = useState<'timeline' | 'form'>('timeline');
 
   // Google Calendar Integration states
@@ -157,6 +160,23 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
     );
     return () => unsubscribe?.();
   }, []);
+
+  useEffect(() => {
+    const clean = agendaSearch.trim();
+    if (clean.length < 2) return;
+    const timer = window.setTimeout(() => {
+      recordSearchHistory(
+        {
+          query: clean,
+          module: 'BOAS',
+          tab: 'dashboard',
+          tabLabel: 'Dashboard (Agenda)',
+        },
+        currentUser?.id || currentUser?.username || 'default'
+      );
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [agendaSearch, currentUser?.id, currentUser?.username]);
 
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -798,7 +818,11 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
       {/* BOAS: MONTHLY CALENDAR VIEW (TIED TO PENJADWALAN KLIEN + DOUBLE CLICK)    */}
       {/* ========================================================================= */}
       {appMode === 'BOAS' && (
-        <div className="bg-white rounded-2xl shadow-xs border border-purple-100 overflow-hidden">
+        <div
+          className={`bg-white rounded-2xl shadow-xs border border-purple-100 ${
+            boasViewMode === 'agenda' ? 'overflow-visible' : 'overflow-hidden'
+          }`}
+        >
           {/* Controls Bar */}
           <div className="p-3 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-gray-100">
             <div className="flex items-center space-x-3">
@@ -1195,8 +1219,42 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                     type="text"
                     value={agendaSearch}
                     onChange={(e) => setAgendaSearch(e.target.value)}
+                    onFocus={() => setIsAgendaHistoryOpen(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        if (agendaSearch.trim().length >= 2) {
+                          recordSearchHistory(
+                            {
+                              query: agendaSearch.trim(),
+                              module: 'BOAS',
+                              tab: 'dashboard',
+                              tabLabel: 'Dashboard (Agenda)',
+                            },
+                            currentUser?.id || currentUser?.username || 'default'
+                          );
+                        }
+                        setIsAgendaHistoryOpen(false);
+                      } else if (e.key === 'Escape') {
+                        setIsAgendaHistoryOpen(false);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (agendaSearch.trim().length >= 2) {
+                        recordSearchHistory(
+                          {
+                            query: agendaSearch.trim(),
+                            module: 'BOAS',
+                            tab: 'dashboard',
+                            tabLabel: 'Dashboard (Agenda)',
+                          },
+                          currentUser?.id || currentUser?.username || 'default'
+                        );
+                      }
+                      setIsAgendaHistoryOpen(false);
+                    }}
                     placeholder="Cari nama klien atau konselor..."
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#9564DD]/30 focus:border-[#3E0F8D]"
+                    autoComplete="off"
+                    className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#9564DD]/30 focus:border-[#3E0F8D]"
                   />
                   {agendaSearch && (
                     <button
@@ -1207,6 +1265,23 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                       <X className="w-3.5 h-3.5" />
                     </button>
                   )}
+                  <SearchHistoryDropdown
+                    isOpen={isAgendaHistoryOpen}
+                    userKey={currentUser?.id || currentUser?.username || 'default'}
+                    onSelectQuery={(entry) => {
+                      setAgendaSearch(entry.query);
+                      recordSearchHistory(
+                        {
+                          query: entry.query,
+                          module: entry.module,
+                          tab: entry.tab,
+                          tabLabel: entry.tabLabel,
+                        },
+                        currentUser?.id || currentUser?.username || 'default'
+                      );
+                      setIsAgendaHistoryOpen(false);
+                    }}
+                  />
                 </div>
 
                 <div className="text-xs text-gray-500">
