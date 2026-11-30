@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import { Pool, PoolClient, types } from 'pg';
 import {
   PenjadwalanKlien,
@@ -326,7 +327,7 @@ class DatabaseStore {
             preset.username,
             preset.name,
             preset.email || '',
-            preset.password || hashPassword('BoasRuth2026!'),
+            preset.password || hashPassword(crypto.randomBytes(32).toString('hex')),
             preset.role,
             preset.account_type || 'admin',
             preset.mode,
@@ -2075,12 +2076,45 @@ class DatabaseStore {
 
       if (Array.isArray(decrypted.users)) {
         for (const u of decrypted.users) {
-          if (allowedScope !== 'ALL' && u.mode && u.mode !== allowedScope) continue;
+          if (!u || typeof u.id !== 'string' || typeof u.username !== 'string') continue;
+          const userMode = u.mode === 'RUTH' ? 'RUTH' : 'BOAS';
+          if (allowedScope !== 'ALL') {
+            if (userMode !== allowedScope) continue;
+            // Non-Head-Admin scoped backups must not insert admin accounts or elevated permissions
+            if (
+              u.role === 'admin' ||
+              u.role === 'counselor_boas' ||
+              u.role === 'counselor_ruth' ||
+              u.account_type === 'admin'
+            ) {
+              continue;
+            }
+          }
           const exists = await client.query(
             'SELECT 1 FROM account WHERE id = $1 OR LOWER(username) = LOWER($2) LIMIT 1',
             [u.id, u.username]
           );
           if ((exists.rowCount ?? 0) === 0) {
+            const safePasswordHash =
+              typeof u.password === 'string' && (u.password.startsWith('scrypt:') || u.password.startsWith('enc:'))
+                ? u.password
+                : hashPassword(crypto.randomBytes(32).toString('hex'));
+            const safePermissions =
+              allowedScope === 'ALL'
+                ? u.permissions || {}
+                : {
+                    can_view_audit_trail: false,
+                    can_create_account: false,
+                    can_reset_password: false,
+                    can_manage_backup: false,
+                    can_delete_account: false,
+                  };
+            const safeRole =
+              allowedScope === 'ALL'
+                ? u.role || 'counselor'
+                : userMode === 'RUTH'
+                ? 'ruth_coordinator'
+                : 'boas_counselor';
             await client.query(
               `INSERT INTO account (id, username, name, email, password, role, account_type, mode, avatar, permissions, token_version, created_at, updated_at)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$12)`,
@@ -2089,12 +2123,12 @@ class DatabaseStore {
                 u.username,
                 u.name || u.username,
                 u.email || '',
-                u.password || hashPassword('BoasRuth2026!'),
-                u.role || 'counselor',
-                u.account_type || 'counselor',
-                u.mode === 'RUTH' ? 'RUTH' : 'BOAS',
+                safePasswordHash,
+                safeRole,
+                allowedScope === 'ALL' ? u.account_type || 'counselor' : 'counselor',
+                userMode,
                 u.avatar || '',
-                JSON.stringify(u.permissions || {}),
+                JSON.stringify(safePermissions),
                 u.token_version || 1,
                 u.created_at || new Date().toISOString(),
               ]
@@ -2119,21 +2153,21 @@ class DatabaseStore {
         await client.query(`DELETE FROM arsip_records WHERE module = 'RUTH'`);
       }
 
-      // Re-insert parent -> child order
+      // Re-insert parent -> child order (validating record IDs)
       if (restoreBoas) {
-        for (const c of decrypted.calonKonselor || []) await this.saveCalonKonselor(c, client);
-        for (const dk of decrypted.daftarKonselor || []) await this.saveDaftarKonselor(dk, client);
-        for (const k of decrypted.penjadwalanKlien || []) await this.savePenjadwalanKlien(k, client);
-        for (const f of decrypted.formulirKlien || []) await this.saveFormulirKlien(f, client);
-        for (const fld of decrypted.foldersKlien || []) await this.saveFolderKlien(fld, client);
-        for (const r of decrypted.laporanSesiKonseling || []) await this.saveLaporanSesiKonseling(r, client);
-        for (const a of decrypted.arsipBoas || []) await this.insertArchive(a, client);
+        for (const c of decrypted.calonKonselor || []) if (c && typeof c.id === 'string') await this.saveCalonKonselor(c, client);
+        for (const dk of decrypted.daftarKonselor || []) if (dk && typeof dk.id === 'string') await this.saveDaftarKonselor(dk, client);
+        for (const k of decrypted.penjadwalanKlien || []) if (k && typeof k.id === 'string') await this.savePenjadwalanKlien(k, client);
+        for (const f of decrypted.formulirKlien || []) if (f && typeof f.id === 'string') await this.saveFormulirKlien(f, client);
+        for (const fld of decrypted.foldersKlien || []) if (fld && typeof fld.id === 'string') await this.saveFolderKlien(fld, client);
+        for (const r of decrypted.laporanSesiKonseling || []) if (r && typeof r.id === 'string') await this.saveLaporanSesiKonseling(r, client);
+        for (const a of decrypted.arsipBoas || []) if (a && typeof a.id === 'string') await this.insertArchive(a, client);
       }
       if (restoreRuth) {
-        for (const b of decrypted.dataBayi || []) await this.saveDataBayi(b, client);
-        for (const p of decrypted.dataPengasuh || []) await this.saveDataPengasuh(p, client);
-        for (const j of decrypted.jadwalPengasuh || []) await this.saveJadwalPengasuh(j, client);
-        for (const a of decrypted.arsipRuth || []) await this.insertArchive(a, client);
+        for (const b of decrypted.dataBayi || []) if (b && typeof b.id === 'string') await this.saveDataBayi(b, client);
+        for (const p of decrypted.dataPengasuh || []) if (p && typeof p.id === 'string') await this.saveDataPengasuh(p, client);
+        for (const j of decrypted.jadwalPengasuh || []) if (j && typeof j.id === 'string') await this.saveJadwalPengasuh(j, client);
+        for (const a of decrypted.arsipRuth || []) if (a && typeof a.id === 'string') await this.insertArchive(a, client);
       }
 
       await client.query('COMMIT');

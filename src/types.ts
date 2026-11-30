@@ -383,7 +383,7 @@ export interface AuditLog {
   actor_name: string;
   actor_role: UserRole;
   action?: 'CREATE' | 'UPDATE' | 'DELETE' | 'VIEW' | 'BACKUP' | 'RESTORE' | string;
-  action_type?: 'READ' | 'LOGIN' | 'SECURITY_CHECK' | 'CREATE' | 'UPDATE' | 'DELETE' | 'ARCHIVE' | 'RESTORE' | 'EXPORT' | 'GFORM_SYNC' | 'BACKUP_CREATE' | 'BACKUP_RESTORE';
+  action_type?: 'READ' | 'LOGIN' | 'LOGOUT' | 'SECURITY_CHECK' | 'CREATE' | 'UPDATE' | 'DELETE' | 'ARCHIVE' | 'RESTORE' | 'EXPORT' | 'GFORM_SYNC' | 'BACKUP_CREATE' | 'BACKUP_RESTORE';
   entity?: string;
   entity_type?: 'Penjadwalan Klien' | 'Formulir Klien' | 'Daftar Konselor' | 'Calon Konselor' | 'Laporan Sesi Konseling' | 'Data Pengasuh' | 'Data Bayi' | 'Jadwal Pengasuh' | 'Database Backup' | string;
   record_id?: string;

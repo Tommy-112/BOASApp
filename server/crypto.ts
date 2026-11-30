@@ -50,7 +50,7 @@ export function decryptPassword(stored: string): string {
     dec += decipher.final('utf8');
     return dec;
   } catch {
-    return stored;
+    return '';
   }
 }
 
@@ -126,14 +126,17 @@ export function createAuthToken(
   user: { id: string; username: string; role?: string; mode?: string; account_type?: string; token_version?: number },
   secret = JWT_SECRET
 ): string {
+  const now = Date.now();
   const payload = {
+    jti: crypto.randomBytes(12).toString('hex'),
     id: user.id,
     username: user.username,
     role: user.role,
     mode: user.mode,
     account_type: user.account_type,
     token_version: user.token_version || 1,
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
+    iat: now,
+    exp: now + 7 * 24 * 60 * 60 * 1000, // 7 days max (15-min idle enforced per session)
   };
   const bodyB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(bodyB64).digest('base64url');
@@ -156,7 +159,7 @@ export function verifyAuthToken(token: string, secret = JWT_SECRET): any | null 
 
   try {
     const payload = JSON.parse(Buffer.from(bodyB64, 'base64url').toString('utf8'));
-    if (payload.exp && Date.now() > payload.exp) return null;
+    if (!payload || typeof payload.exp !== 'number' || Date.now() > payload.exp) return null;
     return payload;
   } catch {
     return null;
@@ -241,14 +244,24 @@ export function decryptDatabaseSnapshot(
   },
   passphrase = BACKUP_PASSPHRASE
 ) {
+  if (
+    !backupPackage ||
+    typeof backupPackage.iv !== 'string' ||
+    typeof backupPackage.authTag !== 'string' ||
+    typeof backupPackage.encryptedData !== 'string' ||
+    typeof backupPackage.checksum !== 'string'
+  ) {
+    throw new Error('Format paket backup terenkripsi tidak valid.');
+  }
+
   const iv = Buffer.from(backupPackage.iv, 'hex');
   const authTag = Buffer.from(backupPackage.authTag, 'hex');
   const key =
-    backupPackage.kdf === 'pbkdf2-sha256' && backupPackage.salt
+    backupPackage.kdf === 'pbkdf2-sha256' && typeof backupPackage.salt === 'string' && backupPackage.salt
       ? crypto.pbkdf2Sync(
           passphrase,
           Buffer.from(backupPackage.salt, 'hex'),
-          backupPackage.iterations || 100000,
+          Math.min(Math.max(Number(backupPackage.iterations) || 100000, 10000), 1000000),
           32,
           'sha256'
         )
@@ -260,9 +273,11 @@ export function decryptDatabaseSnapshot(
   let decrypted = decipher.update(backupPackage.encryptedData, 'hex', 'utf8');
   decrypted += decipher.final('utf8');
 
-  // Verify SHA-256 checksum
+  // Verify SHA-256 checksum using constant-time comparison
   const actualChecksum = crypto.createHash('sha256').update(decrypted).digest('hex');
-  if (actualChecksum !== backupPackage.checksum) {
+  const bufActual = Buffer.from(actualChecksum);
+  const bufExpected = Buffer.from(backupPackage.checksum);
+  if (bufActual.length !== bufExpected.length || !crypto.timingSafeEqual(bufActual, bufExpected)) {
     throw new Error('Integrity verification failed: Checksum mismatch in restored backup!');
   }
 

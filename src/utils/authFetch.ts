@@ -1,4 +1,5 @@
 let inMemoryAuthToken: string | null = null;
+let onSessionExpiredCallback: (() => void) | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token ? String(token) : null;
@@ -10,6 +11,10 @@ export function getAuthToken(): string | null {
 
 export function clearAuthToken(): void {
   inMemoryAuthToken = null;
+}
+
+export function setOnSessionExpiredHandler(handler: (() => void) | null): void {
+  onSessionExpiredCallback = handler;
 }
 
 /**
@@ -24,10 +29,19 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  return window.fetch(input, {
+  const response = await window.fetch(input, {
     ...init,
     headers,
   });
+
+  if (token && response.status === 401) {
+    const urlStr = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+    if (!urlStr.includes('/api/auth/login') && !urlStr.includes('/api/auth/logout')) {
+      onSessionExpiredCallback?.();
+    }
+  }
+
+  return response;
 }
 
 export async function logExportAudit(params: {

@@ -70,14 +70,26 @@ async function startServer() {
   });
 
   // Cross-Origin Resource Sharing (CORS)
-  const allowedOriginRegex = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$|^https:\/\/[a-z0-9.-]+\.run\.app$/i;
+  const localOriginRegex = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+  const appUrlOrigin = (() => {
+    try {
+      return process.env.APP_URL ? new URL(process.env.APP_URL).origin : '';
+    } catch {
+      return '';
+    }
+  })();
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     const explicitOrigin = process.env.ALLOWED_ORIGIN;
-    if (origin && ((explicitOrigin && origin === explicitOrigin) || allowedOriginRegex.test(origin))) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-    } else if (process.env.NODE_ENV !== 'production' && origin) {
+    const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const requestOrigin = forwardedHost ? `${req.protocol || 'https'}://${forwardedHost}` : '';
+    const isAllowed =
+      typeof origin === 'string' &&
+      (origin === explicitOrigin ||
+        (appUrlOrigin && origin === appUrlOrigin) ||
+        (requestOrigin && origin === requestOrigin) ||
+        localOriginRegex.test(origin));
+    if (isAllowed && origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
@@ -224,6 +236,27 @@ async function startServer() {
     'bayi_1', 'bayi_2', 'bayi_3', 'tipe_pengasuh', 'keahlian', 'catatan',
   ] as const;
 
+  // 15-minute inactivity session timeout tracking (per token session jti)
+  const SESSION_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+  const activeSessionLastSeen = new Map<string, number>();
+  const revokedSessions = new Map<string, number>();
+
+  const getSessionKey = (verified: any): string =>
+    verified?.jti ? String(verified.jti) : `${verified?.id || 'unknown'}:${verified?.token_version || 1}`;
+
+  const pruneSessionMaps = (now: number) => {
+    if (activeSessionLastSeen.size > 1000) {
+      for (const [k, ts] of activeSessionLastSeen.entries()) {
+        if (now - ts > SESSION_IDLE_TIMEOUT_MS) activeSessionLastSeen.delete(k);
+      }
+    }
+    if (revokedSessions.size > 1000) {
+      for (const [k, exp] of revokedSessions.entries()) {
+        if (now > exp) revokedSessions.delete(k);
+      }
+    }
+  };
+
   // Resolve authenticated actor strictly via cryptographically verified HMAC token
   const resolveActor = async (req: express.Request): Promise<UserAccount> => {
     const authHeader = req.headers['authorization'] || (req.headers['x-auth-token'] as string);
@@ -235,12 +268,29 @@ async function startServer() {
           : String(rawToken);
       const verified = verifyAuthToken(token);
       if (verified && verified.id) {
-        const realUser = await db.findUserById(verified.id);
-        if (realUser) {
-          const userTokenVer = realUser.token_version || 1;
-          const tokenVer = verified.token_version || 1;
-          if (tokenVer >= userTokenVer) {
-            return realUser;
+        const now = Date.now();
+        const sessionKey = getSessionKey(verified);
+        if (!revokedSessions.has(sessionKey)) {
+          const lastSeen = activeSessionLastSeen.get(sessionKey);
+          const isIdleExpired =
+            lastSeen !== undefined
+              ? now - lastSeen > SESSION_IDLE_TIMEOUT_MS
+              : typeof verified.iat === 'number' && now - verified.iat > SESSION_IDLE_TIMEOUT_MS;
+
+          if (isIdleExpired) {
+            activeSessionLastSeen.delete(sessionKey);
+            revokedSessions.set(sessionKey, verified.exp || now + 7 * 24 * 60 * 60 * 1000);
+          } else {
+            const realUser = await db.findUserById(verified.id);
+            if (realUser) {
+              const userTokenVer = realUser.token_version || 1;
+              const tokenVer = verified.token_version || 1;
+              if (tokenVer === userTokenVer) {
+                activeSessionLastSeen.set(sessionKey, now);
+                pruneSessionMaps(now);
+                return realUser;
+              }
+            }
           }
         }
       }
@@ -286,6 +336,10 @@ async function startServer() {
 
       const safeUser = db.sanitizeUser(matched);
       const token = createAuthToken(safeUser);
+      const verified = verifyAuthToken(token);
+      if (verified) {
+        activeSessionLastSeen.set(getSessionKey(verified), Date.now());
+      }
       await db.recordAuditLog(
         matched.name,
         matched.role,
@@ -297,7 +351,55 @@ async function startServer() {
         success: true,
         user: safeUser,
         token,
+        idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
       });
+    })
+  );
+
+  app.post(
+    '/api/auth/ping',
+    asyncHandler(async (req, res) => {
+      const actor = await resolveActor(req);
+      if (actor.id === 'usr-guest') {
+        return res.status(401).json({
+          success: false,
+          sessionExpired: true,
+          error: 'Sesi Anda telah berakhir karena tidak ada aktivitas. Silakan login kembali.',
+        });
+      }
+      res.json({ success: true, idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS });
+    })
+  );
+
+  app.post(
+    '/api/auth/logout',
+    asyncHandler(async (req, res) => {
+      const authHeader = req.headers['authorization'] || (req.headers['x-auth-token'] as string);
+      const token =
+        typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7)
+          : String(authHeader || '');
+      const verified = token ? verifyAuthToken(token) : null;
+      if (verified && verified.id) {
+        const now = Date.now();
+        const sessionKey = getSessionKey(verified);
+        activeSessionLastSeen.delete(sessionKey);
+        revokedSessions.set(sessionKey, verified.exp || now + 7 * 24 * 60 * 60 * 1000);
+        const realUser = await db.findUserById(verified.id);
+        if (realUser) {
+          const isTimeout = req.body?.reason === 'idle_timeout';
+          await db.recordAuditLog(
+            realUser.name,
+            realUser.role,
+            'LOGOUT',
+            'Audit Trail',
+            isTimeout
+              ? `Sesi berakhir otomatis setelah 15 menit tidak aktif: ${realUser.username}`
+              : `User logout: ${realUser.username}`
+          );
+        }
+      }
+      res.json({ success: true });
     })
   );
 
@@ -346,6 +448,9 @@ async function startServer() {
     '/api/auth/users',
     asyncHandler(async (req, res) => {
       const actor = await resolveActor(req);
+      if (actor.id === 'usr-guest') {
+        return res.status(401).json({ success: false, error: 'Autentikasi Diperlukan.' });
+      }
       const isAuthorized =
         actor.role === 'admin' ||
         actor.role === 'counselor_boas' ||
@@ -428,7 +533,7 @@ async function startServer() {
           : 'counselor';
 
       const newUser: UserAccount = {
-        id: `usr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        id: generateSecureId('usr'),
         username: trimmedUser,
         password: trimmedPass,
         name: String(name).trim(),
@@ -549,6 +654,9 @@ async function startServer() {
       const { id } = req.params;
       const { newPassword } = req.body || {};
       const requestingUser = await resolveActor(req);
+      if (requestingUser.id === 'usr-guest') {
+        return res.status(401).json({ success: false, error: 'Autentikasi Diperlukan.' });
+      }
 
       const targetUser = await db.findUserById(id);
       if (!targetUser) {
@@ -569,10 +677,15 @@ async function startServer() {
         });
       }
 
-      if (targetUser.role === 'admin' && requestingUser.role !== 'admin' && !isSelf) {
+      const targetIsAnyAdmin =
+        targetUser.role === 'admin' ||
+        targetUser.role === 'counselor_boas' ||
+        targetUser.role === 'counselor_ruth' ||
+        targetUser.account_type === 'admin';
+      if (targetIsAnyAdmin && requestingUser.role !== 'admin' && !isSelf) {
         return res.status(403).json({
           success: false,
-          error: 'Akses Ditolak: Hanya Head Admin yang berhak mereset password akun Head Admin.',
+          error: 'Akses Ditolak: Hanya Head Admin yang berhak mereset password akun Administrator.',
         });
       }
 
@@ -610,6 +723,9 @@ async function startServer() {
       const { id } = req.params;
       const { role, permissions, mode, name, email, account_type } = req.body || {};
       const requestingUser = await resolveActor(req);
+      if (requestingUser.id === 'usr-guest') {
+        return res.status(401).json({ success: false, error: 'Autentikasi Diperlukan.' });
+      }
 
       if (requestingUser.role !== 'admin') {
         return res.status(403).json({
@@ -623,7 +739,15 @@ async function startServer() {
         return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
       }
 
-      if (targetUser.id === 'usr-lael' && role && role !== 'admin') {
+      const VALID_ROLES = new Set(['admin', 'counselor_boas', 'counselor_ruth', 'boas_counselor', 'counselor', 'ruth_coordinator']);
+      if (role !== undefined && !VALID_ROLES.has(role)) {
+        return res.status(400).json({ success: false, error: 'Peran pengguna tidak valid.' });
+      }
+      if (mode !== undefined && mode !== 'BOAS' && mode !== 'RUTH') {
+        return res.status(400).json({ success: false, error: 'Mode yayasan harus BOAS atau RUTH.' });
+      }
+
+      if (targetUser.id === 'usr-lael' && ((role && role !== 'admin') || (account_type && account_type !== 'admin'))) {
         return res.status(400).json({
           success: false,
           error: 'Peran akun Head Admin utama sistem terproteksi dan tidak dapat diubah.',
@@ -661,6 +785,9 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const { id } = req.params;
       const actor = await resolveActor(req);
+      if (actor.id === 'usr-guest') {
+        return res.status(401).json({ success: false, error: 'Autentikasi Diperlukan.' });
+      }
 
       const isAuthorizedAdmin =
         actor.role === 'admin' ||
@@ -797,7 +924,7 @@ async function startServer() {
           : ['Admin BOAS', 'Head Admin'];
 
       const resetReq: PasswordResetRequest = {
-        id: `rst-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        id: generateSecureId('rst'),
         username: matchedUser ? matchedUser.username : inputVal,
         nama: matchedUser ? matchedUser.name : inputVal,
         email: matchedUser ? matchedUser.email : inputVal.includes('@') ? inputVal : '',
@@ -816,18 +943,10 @@ async function startServer() {
         `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${targetMode}). Notifikasi dikirimkan khusus ke ${recipients.join(' & ')}.`
       );
 
-      const targetDesc =
-        targetMode === 'HEAD_ADMIN'
-          ? 'Head Admin'
-          : targetMode === 'RUTH'
-          ? 'Admin RUTH & Head Admin'
-          : 'Admin BOAS & Head Admin';
-
       res.json({
         success: true,
-        message: `Permintaan reset password untuk "${resetReq.username}" telah terkirim ke ${targetDesc}.`,
-        recipients,
-        request: resetReq,
+        message: 'Jika akun terdaftar, permintaan reset password telah dikirimkan ke Administrator terkait.',
+        recipients: ['Administrator'],
       });
     })
   );
@@ -1247,7 +1366,7 @@ async function startServer() {
         });
       } else {
         await db.saveFolderKlien({
-          id: `fld-${Date.now()}`,
+          id: generateSecureId('fld'),
           klien_id: id,
           nama_klien: item.nama,
           nama_folder: `Berkas Konseling ${item.nama}`,
@@ -1324,7 +1443,7 @@ async function startServer() {
         });
       } else {
         await db.saveFolderKlien({
-          id: `fld-${Date.now()}`,
+          id: generateSecureId('fld'),
           klien_id: id,
           nama_klien: updated.nama,
           nama_folder: `Berkas Konseling ${updated.nama}`,
@@ -1561,19 +1680,13 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const raw = req.body.item || req.body;
       const actor = await resolveActor(req);
-      const isSelfCreate = String(raw?.account_id || '') === actor.id;
-      if (!isBoasAdmin(actor) && !isSelfCreate) {
+      if (!isBoasAdmin(actor)) {
         return res.status(403).json({
           success: false,
           error: 'Akses Ditolak: Hanya Admin BOAS yang berhak menambahkan konselor baru.',
         });
       }
       const newKonselor = pickFields<any>(raw, DAFTAR_KONSELOR_FIELDS);
-      if (!isBoasAdmin(actor)) {
-        newKonselor.account_id = actor.id;
-        delete newKonselor.asal_calon_id;
-        delete newKonselor.tgl_diterima;
-      }
       const id = generateSecureId('dk');
       const now = new Date().toISOString();
       const itemWithoutHash = {
@@ -1612,37 +1725,42 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
+      const actorIsAdmin = isBoasAdmin(actor);
       const payload = pickFields<any>(rawUpdates, DAFTAR_KONSELOR_FIELDS);
       const clean = (s: string) => String(s || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
 
-      if (!existing && payload.nama) {
+      if (!existing && actorIsAdmin && payload.nama) {
         const targetClean = clean(payload.nama);
         existing = allKonselor.find(
-          (k) => clean(k.nama) === targetClean || clean(k.nama).includes(targetClean) || targetClean.includes(clean(k.nama))
+          (k) => targetClean.length >= 3 && clean(k.nama) === targetClean
         );
       }
 
-      const actorIsAdmin = isBoasAdmin(actor);
       if (!actorIsAdmin) {
         const isOwnExisting =
           existing &&
           (String(existing.account_id || '') === actor.id || clean(existing.nama) === clean(actor.name));
-        const isOwnNew = !existing && (id === `temp-${actor.id}` || String(rawUpdates?.account_id || '') === actor.id);
-        if (!isOwnExisting && !isOwnNew) {
+        if (!isOwnExisting) {
           return res.status(403).json({
             success: false,
             error: 'Akses Ditolak: Konselor hanya dapat memperbarui profil akun miliknya sendiri.',
           });
         }
+        // Prevent non-admin counselors from spoofing counselor names or identity fields used in ownership checks
+        delete payload.nama;
+        delete payload.nama_lengkap;
         delete payload.account_id;
         delete payload.asal_calon_id;
+        delete payload.posisi;
+        delete payload.status_aktif;
+        delete payload.status_aktif_bool;
+        delete payload.tgl_diterima;
       }
 
       if (!existing) {
         const newWithoutHash = {
           ...payload,
-          ...(actorIsAdmin ? {} : { account_id: actor.id }),
-          id: id.startsWith('temp-') ? `dk-${Date.now()}` : id,
+          id: id.startsWith('temp-') ? generateSecureId('dk') : id,
           nama: payload.nama || 'Konselor BOAS',
           status_aktif: payload.status_aktif || 'Aktif',
           edited_by: actor.id || actor.name,
@@ -1861,17 +1979,15 @@ async function startServer() {
       const newFolder = pickFields<any>(raw, FOLDER_KLIEN_FIELDS);
       if (!isBoasAdmin(actor)) {
         const ctx = await getCounselorAccessContext(actor);
-        if (newFolder.klien_id) {
-          const allowedClient =
-            ctx.accessibleClientIds.has(String(newFolder.klien_id)) ||
-            (newFolder.nama_klien &&
-              ctx.accessibleClientNames.has(String(newFolder.nama_klien).trim().toLowerCase()));
-          if (!allowedClient) {
-            return res.status(403).json({
-              success: false,
-              error: 'Akses Ditolak: Konselor hanya dapat membuat folder untuk klien yang ditugaskan kepadanya.',
-            });
-          }
+        const klienIdStr = String(newFolder.klien_id || '').trim();
+        const klienNamaLower = String(newFolder.nama_klien || '').trim().toLowerCase();
+        const allowedById = Boolean(klienIdStr && ctx.accessibleClientIds.has(klienIdStr));
+        const allowedByName = !klienNamaLower || ctx.accessibleClientNames.has(klienNamaLower);
+        if (!klienIdStr || !allowedById || !allowedByName) {
+          return res.status(403).json({
+            success: false,
+            error: 'Akses Ditolak: Konselor hanya dapat membuat folder untuk klien yang ditugaskan kepadanya.',
+          });
         }
         newFolder.pj_konselor = actor.name || actor.username;
       }
@@ -2001,26 +2117,22 @@ async function startServer() {
       const newLaporan = pickFields<any>(raw, LAPORAN_SESI_FIELDS);
       if (!isBoasAdmin(actor)) {
         const ctx = await getCounselorAccessContext(actor);
-        if (newLaporan.folder_id && !ctx.accessibleFolderIds.has(String(newLaporan.folder_id))) {
+        const hasFolderAccess = Boolean(newLaporan.folder_id && ctx.accessibleFolderIds.has(String(newLaporan.folder_id)));
+        const targetClientId = newLaporan.jadwal_id || newLaporan.klien_id;
+        const hasClientAccess = Boolean(targetClientId && ctx.accessibleClientIds.has(String(targetClientId)));
+        if (newLaporan.folder_id && !hasFolderAccess) {
           return res.status(403).json({
             success: false,
             error: 'Akses Ditolak: Anda tidak memiliki akses ke folder konseling ini.',
           });
         }
-        const targetClientId = newLaporan.jadwal_id || newLaporan.klien_id;
-        if (
-          targetClientId &&
-          !ctx.accessibleClientIds.has(String(targetClientId)) &&
-          !(newLaporan.folder_id && ctx.accessibleFolderIds.has(String(newLaporan.folder_id)))
-        ) {
+        if (!hasFolderAccess && !hasClientAccess) {
           return res.status(403).json({
             success: false,
             error: 'Akses Ditolak: Konselor hanya dapat membuat laporan untuk klien atau folder yang ditugaskan/dibagikan.',
           });
         }
-        if (!newLaporan.nama_konselor) {
-          newLaporan.nama_konselor = actor.name || actor.username;
-        }
+        newLaporan.nama_konselor = actor.name || actor.username;
       }
       const id = generateSecureId('rwk');
       const now = new Date().toISOString();
@@ -2060,7 +2172,8 @@ async function startServer() {
       const now = new Date().toISOString();
       const rawUpdates = req.body.updates || req.body.item || req.body;
       const actor = await resolveActor(req);
-      if (!isBoasAdmin(actor)) {
+      const adminUser = isBoasAdmin(actor);
+      if (!adminUser) {
         const ctx = await getCounselorAccessContext(actor);
         if (!ctx.canAccessLaporan(existing)) {
           return res.status(403).json({
@@ -2070,6 +2183,13 @@ async function startServer() {
         }
       }
       const payload = pickFields<any>(rawUpdates, LAPORAN_SESI_FIELDS);
+      if (!adminUser) {
+        delete payload.nama_konselor;
+        delete payload.folder_id;
+        delete payload.klien_id;
+        delete payload.jadwal_id;
+        delete payload.client_external_id;
+      }
 
       const updatedWithoutHash = {
         ...existing,
@@ -2929,8 +3049,7 @@ async function startServer() {
       const safeDetails =
         String(details || `Ekspor data ${safeEntity} dalam format ${upperFormat}`).trim().slice(0, 500);
       const safeRecordId = recordId ? String(recordId).trim().slice(0, 80) : undefined;
-      const clientIp =
-        (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '127.0.0.1';
+      const clientIp = req.ip || '127.0.0.1';
       await db.recordAuditLog(actor.name, actor.role, 'EXPORT', safeEntity, safeDetails, safeRecordId, clientIp);
       res.status(201).json({ success: true });
     })
@@ -3014,8 +3133,7 @@ async function startServer() {
         meta: found.meta,
         packageData: found.packageData,
       };
-      const clientIp =
-        (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '127.0.0.1';
+      const clientIp = req.ip || '127.0.0.1';
       await db.recordAuditLog(
         actor.name,
         actor.role,

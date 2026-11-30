@@ -336,6 +336,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         return { bg: 'bg-indigo-100 text-indigo-800 border-indigo-300', icon: Download };
       case 'LOGIN':
         return { bg: 'bg-purple-100 text-[#3E0F8D] border-purple-300', icon: ShieldCheck };
+      case 'LOGOUT':
+        return { bg: 'bg-slate-100 text-slate-700 border-slate-300', icon: Clock };
       case 'SECURITY_CHECK':
         return { bg: 'bg-teal-100 text-teal-800 border-teal-300', icon: ShieldCheck };
       case 'VIEW':
