@@ -129,7 +129,7 @@ export default function App() {
       kelamin: 'P',
       no_wa: '',
       email: currentUser.email || '',
-      posisi: currentUser.role === 'admin' ? 'Head Admin' : 'Konselor BOAS',
+      posisi: currentUser.role === 'admin' ? 'Head Admin' : 'Konselor',
       status_aktif: 'Aktif',
       keahlian_spesialisasi: '',
       alamat: '',
@@ -581,7 +581,7 @@ export default function App() {
   // App mode switching with strict permission checks
   const handleSwitchMode = (mode: AppMode) => {
     if (isBoasCounselorUser(currentUser) && mode === 'RUTH') {
-      showToast('Akses Ditolak: Konselor BOAS tidak memiliki izin ke modul RUTH', 'error');
+      showToast('Akses Ditolak: Akun Konselor tidak memiliki izin ke modul Pengasuhan Bayi RUTH', 'error');
       return;
     }
     if (currentUser.role === 'counselor_boas' && mode === 'RUTH') {
@@ -605,7 +605,7 @@ export default function App() {
     if (isBoasCounselorUser(currentUser)) {
       const counselorAllowedTabs: ActiveTab[] = ['dashboard', 'laporan-sesi-konseling'];
       if (!counselorAllowedTabs.includes(tab)) {
-        showToast('Akses Ditolak: Konselor BOAS hanya memiliki akses ke Dashboard Kalender & Laporan Konseling', 'error');
+        showToast('Akses Ditolak: Konselor hanya memiliki akses ke Dashboard Kalender & Laporan Konseling', 'error');
         return;
       }
       setActiveTab(tab);
@@ -796,7 +796,7 @@ export default function App() {
       const data = await res.json();
       if (data.success) {
         setDaftarKonselor((prev) => [data.data, ...prev]);
-        showToast('Konselor berhasil ditambahkan ke Daftar Konselor BOAS');
+        showToast('Konselor berhasil ditambahkan ke Daftar Konselor');
         loadData();
         return data.data;
       } else {

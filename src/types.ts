@@ -8,7 +8,7 @@
  * 
  * 1. HAK AKSES PERAN (UserRole):
  *    - 'admin': Head Admin.
- *    - 'counselor': Konselor Terpadu (BOAS & RUTH sama, tidak dipisahkan).
+ *    - 'counselor': Konselor (BOAS & RUTH sama, tidak dipisahkan).
  *    - 'counselor_boas': Admin BOAS.
  *    - 'counselor_ruth': Admin RUTH.
  *    - 'ruth_coordinator': Koordinator Pengasuh / Relawan RUTH.

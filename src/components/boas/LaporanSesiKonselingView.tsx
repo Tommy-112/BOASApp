@@ -127,7 +127,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
   };
 
   const defaultCounselor =
-    currentUser?.name || (daftarKonselor.length > 0 ? daftarKonselor[0].nama : 'Konselor BOAS');
+    currentUser?.name || (daftarKonselor.length > 0 ? daftarKonselor[0].nama : 'Konselor');
 
   const [formData, setFormData] = useState({
     jadwal_id: '',

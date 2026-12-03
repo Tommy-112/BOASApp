@@ -63,9 +63,8 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'admin':
         return { label: 'Head Admin', bg: 'bg-amber-100 text-amber-900 border-amber-300' };
       case 'boas_counselor':
-        return { label: 'Konselor BOAS', bg: 'bg-indigo-100 text-indigo-900 border-indigo-300' };
       case 'counselor':
-        return { label: 'Konselor (BOAS & RUTH)', bg: 'bg-indigo-100 text-indigo-900 border-indigo-300' };
+        return { label: 'Konselor', bg: 'bg-indigo-100 text-indigo-900 border-indigo-300' };
       case 'counselor_boas':
         return { label: 'Admin BOAS', bg: 'bg-purple-100 text-purple-900 border-purple-300' };
       case 'counselor_ruth':

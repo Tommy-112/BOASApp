@@ -140,13 +140,13 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
     username: '',
     password: '',
     mode: (isHeadAdmin ? (currentUser.mode === 'RUTH' ? 'RUTH' : 'BOAS') : lockedBackupScope) as AppMode,
-    role: (!isHeadAdmin && lockedBackupScope === 'RUTH' ? 'ruth_coordinator' : 'boas_counselor') as UserRole,
+    role: (!isHeadAdmin && lockedBackupScope === 'RUTH' ? 'ruth_coordinator' : 'counselor') as UserRole,
     account_type: 'counselor',
     email: '',
     kelamin: 'P' as 'L' | 'P',
     no_wa: '',
     tempat_tgl_lahir: '',
-    posisi: !isHeadAdmin && lockedBackupScope === 'RUTH' ? '' : 'Konselor BOAS',
+    posisi: !isHeadAdmin && lockedBackupScope === 'RUTH' ? '' : 'Konselor',
     keahlian_spesialisasi: '',
     alamat: '',
   });
@@ -638,7 +638,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
 
   const handleOpenManageAccess = (user: UserAccount) => {
     setUserToManageAccess(user);
-    setManagedRole(user.role);
+    setManagedRole(user.role === 'boas_counselor' ? 'counselor' : user.role);
     const isTargetAdmin = user.role === 'admin';
     setManagedPermissions({
       can_view_audit_trail: isTargetAdmin,
@@ -1264,7 +1264,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     {isHeadAdmin
                       ? 'Buat Akun Baru (BOAS / RUTH)'
                       : currentUser.role === 'counselor_boas'
-                      ? 'Buat Akun Konselor (BOAS)'
+                      ? 'Buat Akun Konselor'
                       : `Buat Akun Baru (${lockedBackupScope})`}
                   </span>
                 </button>
@@ -1405,10 +1405,8 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                             <span className="font-medium text-xs text-gray-700">
                               {user.role === 'admin'
                                 ? 'Head Admin'
-                                : user.role === 'boas_counselor'
-                                ? 'Konselor BOAS'
-                                : user.role === 'counselor'
-                                ? 'Konselor (BOAS & RUTH)'
+                                : user.role === 'boas_counselor' || user.role === 'counselor'
+                                ? 'Konselor'
                                 : user.role === 'counselor_boas'
                                 ? 'Admin BOAS'
                                 : user.role === 'counselor_ruth'
@@ -1734,7 +1732,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     {isHeadAdmin
                       ? 'Admin BOAS & Admin RUTH'
                       : lockedBackupScope === 'BOAS'
-                      ? 'Khusus Pembuatan Akun Konselor BOAS'
+                      ? 'Khusus Pembuatan Akun Konselor'
                       : 'Khusus Yayasan RUTH Bandung'}
                   </p>
                 </div>
@@ -1896,7 +1894,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     const nextMode =
                       r === 'counselor_ruth' || r === 'ruth_coordinator'
                         ? 'RUTH'
-                        : r === 'counselor_boas' || r === 'boas_counselor'
+                        : r === 'counselor_boas' || r === 'boas_counselor' || r === 'counselor'
                         ? 'BOAS'
                         : newUserData.mode;
                     setNewUserData({
@@ -1909,10 +1907,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
                 >
                   {(isHeadAdmin || lockedBackupScope === 'BOAS') && (
-                    <option value="boas_counselor">Konselor BOAS (Khusus Dashboard Kalender & Laporan Konseling)</option>
-                  )}
-                  {isHeadAdmin && (
-                    <option value="counselor">Konselor (Sama untuk BOAS & RUTH)</option>
+                    <option value="counselor">Konselor (Dashboard Kalender & Laporan Konseling)</option>
                   )}
                   {isHeadAdmin && (
                     <option value="admin">Head Admin</option>
@@ -1931,14 +1926,14 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   <div className="mt-1.5 p-2 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 flex items-center space-x-1.5">
                     <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-700" />
                     <span>
-                      <strong>Admin / Koordinator RUTH (Pengasuhan Bayi):</strong> Peran ini khusus mengelola operasional RUTH (pengasuh &amp; bayi) dan <strong>tidak</strong> didaftarkan ke Daftar Konselor BOAS.
+                      <strong>Admin / Koordinator RUTH (Pengasuhan Bayi):</strong> Peran ini khusus mengelola operasional RUTH (pengasuh &amp; bayi) dan <strong>tidak</strong> didaftarkan ke Daftar Konselor.
                     </span>
                   </div>
                 ) : (
                   <div className="mt-1.5 p-2 bg-purple-50 border border-purple-100 rounded-lg text-[11px] text-[#3E0F8D] flex items-center space-x-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#3E0F8D]" />
                     <span>
-                      <strong>Profil Konselor BOAS:</strong> Akun ini otomatis terhubung dengan data di tab Daftar Konselor.
+                      <strong>Profil Konselor:</strong> Akun ini otomatis terhubung dengan data di tab Daftar Konselor.
                     </span>
                   </div>
                 )}
@@ -1993,7 +1988,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                       <label className="block font-bold text-gray-700 mb-1">Posisi / Jabatan</label>
                       <input
                         type="text"
-                        placeholder="Konselor BOAS"
+                        placeholder="Konselor"
                         value={newUserData.posisi}
                         onChange={(e) => setNewUserData({ ...newUserData, posisi: e.target.value })}
                         className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
@@ -2425,8 +2420,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   <option value="counselor_boas">Admin BOAS (Operasional & Penjadwalan Konseling)</option>
                   <option value="counselor_ruth">Admin RUTH (Operasional & Penjadwalan Bayi/Pengasuh)</option>
                   <option value="admin">Head Admin (Super Admin Akses Penuh)</option>
-                  <option value="boas_counselor">Konselor BOAS (Dashboard & Laporan Sesi Klinis)</option>
-                  <option value="counselor">Konselor (BOAS & RUTH)</option>
+                  <option value="counselor">Konselor (Dashboard Kalender & Laporan Konseling)</option>
                   <option value="ruth_coordinator">Koordinator Pengasuh / Relawan (RUTH)</option>
                 </select>
               </div>

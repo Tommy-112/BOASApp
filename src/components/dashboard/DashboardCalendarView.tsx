@@ -510,7 +510,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
 
       await onAddPenjadwalanKlien({
         nama: quickForm.nama.trim(),
-        pj_konselor: quickForm.pj_konselor || daftarKonselor[0]?.nama || 'Konselor BOAS',
+        pj_konselor: quickForm.pj_konselor || daftarKonselor[0]?.nama || 'Konselor',
         tanggal_jadwal: dayTimelineModalDate,
         jam_sesi: jamSesi,
         tgl_masuk: dayTimelineModalDate,
@@ -836,7 +836,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
                 <p className="text-[11px] sm:text-xs text-gray-500">
                   {isAdmin
                     ? 'Kelola dan jadwalkan sesi konseling klien'
-                    : `Menampilkan jadwal sesi konseling khusus untuk Anda (${currentUser?.name || 'Konselor BOAS'})`}
+                    : `Menampilkan jadwal sesi konseling khusus untuk Anda (${currentUser?.name || 'Konselor'})`}
                 </p>
               </div>
             </div>

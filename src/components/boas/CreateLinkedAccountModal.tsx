@@ -80,7 +80,7 @@ export const CreateLinkedAccountModal: React.FC<CreateLinkedAccountModalProps> =
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [role, setRole] = useState<UserRole>('boas_counselor');
+  const [role, setRole] = useState<UserRole>('counselor');
   const [email, setEmail] = useState('');
   const [noWa, setNoWa] = useState('');
   const [posisi, setPosisi] = useState('');
@@ -94,10 +94,10 @@ export const CreateLinkedAccountModal: React.FC<CreateLinkedAccountModalProps> =
       setUsername(suggestUsername(target.nama || ''));
       setPassword(generateRandomPassword());
       setShowPassword(true);
-      setRole('boas_counselor');
+      setRole('counselor');
       setEmail(target.email || '');
       setNoWa(target.no_wa || '');
-      setPosisi(target.posisi || 'Konselor BOAS');
+      setPosisi(target.posisi || 'Konselor');
       setKeahlian(target.keahlian_spesialisasi || '');
       setError(null);
     }
@@ -132,7 +132,7 @@ export const CreateLinkedAccountModal: React.FC<CreateLinkedAccountModalProps> =
           no_wa: noWa.trim(),
           email: email.trim(),
           alamat: target.alamat || '',
-          posisi: posisi.trim() || 'Konselor BOAS',
+          posisi: posisi.trim() || 'Konselor',
           keahlian_spesialisasi: keahlian.trim(),
           pengalaman: target.pengalaman || '',
           komitmen_bulan: target.komitmen_bulan,
@@ -249,12 +249,9 @@ export const CreateLinkedAccountModal: React.FC<CreateLinkedAccountModalProps> =
               onChange={(e) => setRole(e.target.value as UserRole)}
               className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
             >
-              <option value="boas_counselor">Konselor BOAS (Dashboard &amp; Laporan Konseling)</option>
+              <option value="counselor">Konselor (Dashboard &amp; Laporan Konseling)</option>
               {isHeadAdmin && (
-                <>
-                  <option value="counselor">Konselor Terpadu (BOAS &amp; RUTH)</option>
-                  <option value="counselor_boas">Admin BOAS</option>
-                </>
+                <option value="counselor_boas">Admin BOAS</option>
               )}
             </select>
           </div>

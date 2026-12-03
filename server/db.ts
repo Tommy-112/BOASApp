@@ -132,7 +132,7 @@ export const PRESET_USERS: UserAccount[] = [
     username: 'KakEriska',
     password: encryptPassword('Eriska123'),
     name: 'Kak Eriska',
-    role: 'boas_counselor',
+    role: 'counselor',
     account_type: 'counselor',
     mode: 'BOAS',
     avatar: '',
@@ -397,7 +397,7 @@ class DatabaseStore {
         case 'boas_counselor':
         case 'counselor':
         default:
-          return 'Konselor BOAS';
+          return 'Konselor';
       }
     };
 
@@ -2114,7 +2114,7 @@ class DatabaseStore {
                 ? u.role || 'counselor'
                 : userMode === 'RUTH'
                 ? 'ruth_coordinator'
-                : 'boas_counselor';
+                : 'counselor';
             await client.query(
               `INSERT INTO account (id, username, name, email, password, role, account_type, mode, avatar, permissions, token_version, created_at, updated_at)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$12)`,

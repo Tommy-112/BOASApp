@@ -497,7 +497,7 @@ async function startServer() {
       const trimmedUser = String(username).trim();
       const actorScope = getActorFoundationScope(actor);
       const normalizedMode = mode === 'RUTH' ? 'RUTH' : 'BOAS';
-      const normalizedRole = role || (actorScope === 'RUTH' ? 'ruth_coordinator' : 'boas_counselor');
+      const normalizedRole = role || (actorScope === 'RUTH' ? 'ruth_coordinator' : 'counselor');
 
       if (!VALID_USER_ROLES.includes(normalizedRole)) {
         return res.status(400).json({
@@ -506,14 +506,16 @@ async function startServer() {
         });
       }
 
-      // Admin BOAS (and non-Head Admin BOAS) can ONLY create Konselor BOAS (boas_counselor) accounts
-      if (actorScope === 'BOAS' && (normalizedMode !== 'BOAS' || normalizedRole !== 'boas_counselor')) {
+      const canonicalRole = normalizedRole === 'boas_counselor' ? 'counselor' : normalizedRole;
+
+      // Admin BOAS can create unified Konselor accounts
+      if (actorScope === 'BOAS' && (normalizedMode !== 'BOAS' || canonicalRole !== 'counselor')) {
         return res.status(403).json({
           success: false,
-          error: 'Akses Ditolak: Admin BOAS hanya dapat membuat akun khusus Konselor BOAS.',
+          error: 'Akses Ditolak: Admin BOAS hanya dapat membuat akun khusus Konselor.',
         });
       }
-      if (actorScope === 'RUTH' && (normalizedMode !== 'RUTH' || normalizedRole !== 'ruth_coordinator')) {
+      if (actorScope === 'RUTH' && (normalizedMode !== 'RUTH' || canonicalRole !== 'ruth_coordinator')) {
         return res.status(403).json({
           success: false,
           error: 'Akses Ditolak: Akun RUTH hanya dapat membuat akun Koordinator Pengasuh / Relawan RUTH.',
@@ -526,10 +528,10 @@ async function startServer() {
       }
 
       const now = new Date().toISOString();
-      const effectiveMode = actorScope === 'ALL' ? normalizedMode : actorScope;
+      const effectiveMode = actorScope === 'ALL' ? (canonicalRole === 'counselor' ? 'BOAS' : normalizedMode) : actorScope;
       const effectiveAccountType =
         actorScope === 'ALL'
-          ? account_type || (normalizedRole === 'admin' || normalizedRole === 'counselor_boas' || normalizedRole === 'counselor_ruth' ? 'admin' : 'counselor')
+          ? account_type || (canonicalRole === 'admin' || canonicalRole === 'counselor_boas' || canonicalRole === 'counselor_ruth' ? 'admin' : 'counselor')
           : 'counselor';
 
       const newUser: UserAccount = {
@@ -537,7 +539,7 @@ async function startServer() {
         username: trimmedUser,
         password: trimmedPass,
         name: String(name).trim(),
-        role: normalizedRole,
+        role: canonicalRole,
         account_type: effectiveAccountType,
         mode: effectiveMode,
         email: String(email || '').trim(),
@@ -573,7 +575,7 @@ async function startServer() {
             ? 'Head Admin & Konselor'
             : createdUser.role === 'counselor_boas'
             ? 'Admin BOAS & Konselor'
-            : 'Konselor BOAS';
+            : 'Konselor';
 
         if (existingCounselor) {
           const { data_hash: _oldHash, ...rest } = existingCounselor;
@@ -754,10 +756,11 @@ async function startServer() {
         });
       }
 
+      const canonicalUpdatedRole = role === 'boas_counselor' ? 'counselor' : role;
       const updatedUser = await db.updateUser(id, {
-        role,
+        role: canonicalUpdatedRole,
         permissions,
-        mode,
+        mode: canonicalUpdatedRole === 'counselor' ? 'BOAS' : mode,
         name,
         email,
         account_type,
@@ -937,7 +940,7 @@ async function startServer() {
       await db.createPasswordResetRequest(resetReq);
       await db.recordAuditLog(
         resetReq.username,
-        matchedUser?.role || 'boas_counselor',
+        matchedUser?.role || 'counselor',
         'UPDATE',
         'Audit Trail',
         `Permintaan reset password diajukan untuk akun: ${resetReq.username} (${targetMode}). Notifikasi dikirimkan khusus ke ${recipients.join(' & ')}.`
@@ -1093,7 +1096,7 @@ async function startServer() {
         actor.role === 'admin' ||
         actor.role === 'counselor_boas' ||
         actor.role === 'boas_counselor' ||
-        (actor.role === 'counselor' && actor.mode !== 'RUTH');
+        actor.role === 'counselor';
       if (!isAllowedBoas) {
         return res.status(403).json({
           success: false,
@@ -1117,8 +1120,7 @@ async function startServer() {
       const isAllowedRuth =
         actor.role === 'admin' ||
         actor.role === 'counselor_ruth' ||
-        actor.role === 'ruth_coordinator' ||
-        (actor.role === 'counselor' && actor.mode === 'RUTH');
+        actor.role === 'ruth_coordinator';
       if (!isAllowedRuth) {
         return res.status(403).json({
           success: false,
@@ -1527,7 +1529,7 @@ async function startServer() {
       no_wa: calon.no_wa || '',
       email: calon.email || '',
       alamat: calon.alamat || '',
-      posisi: calon.posisi || 'Konselor BOAS',
+      posisi: calon.posisi || 'Konselor',
       pengalaman: calon.pengalaman || '',
       file_cv: calon.file_cv || calon.file_cv_komitmen_bulan || '',
       komitmen_bulan: calon.komitmen_bulan,
@@ -1761,7 +1763,7 @@ async function startServer() {
         const newWithoutHash = {
           ...payload,
           id: id.startsWith('temp-') ? generateSecureId('dk') : id,
-          nama: payload.nama || 'Konselor BOAS',
+          nama: payload.nama || 'Konselor',
           status_aktif: payload.status_aktif || 'Aktif',
           edited_by: actor.id || actor.name,
           edited_at: now,

@@ -78,23 +78,21 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
   if (!isOpen) return null;
 
   const isSuperAdmin = currentUser.role === 'admin';
-  const isBoasCounselor =
+  const isCounselorUser =
     currentUser.role === 'boas_counselor' ||
-    (currentUser.role === 'counselor' && currentUser.mode === 'BOAS') ||
+    currentUser.role === 'counselor' ||
     currentUser.username.toLowerCase() === 'kakeriska';
-  const isUnifiedCounselor = currentUser.role === 'counselor';
   const isCounselorBoas = currentUser.role === 'counselor_boas';
   const isCounselorRuth = currentUser.role === 'counselor_ruth';
 
   // Role permissions:
   // - Head Admin: Akses seluruh modul
-  // - Konselor BOAS: Akses khusus Dashboard Kalender & Laporan Sesi Konseling
-  // - Konselor Terpadu: Modul klinis & pengasuhan kedua yayasan
+  // - Konselor: Akses khusus Dashboard Kalender & Laporan Sesi Konseling
   // - BOAS Admin: Modul BOAS & Keamanan
   // - RUTH Admin: Modul RUTH & Keamanan
-  const canSeeBoas = isSuperAdmin || isBoasCounselor || isUnifiedCounselor || isCounselorBoas;
-  const canSeeRuth = !isBoasCounselor && (isSuperAdmin || isUnifiedCounselor || isCounselorRuth);
-  const canSeeSecurity = !isBoasCounselor && (isSuperAdmin || isCounselorBoas || isCounselorRuth);
+  const canSeeBoas = isSuperAdmin || isCounselorUser || isCounselorBoas;
+  const canSeeRuth = !isCounselorUser && (isSuperAdmin || isCounselorRuth);
+  const canSeeSecurity = !isCounselorUser && (isSuperAdmin || isCounselorBoas || isCounselorRuth);
 
   const allBoasModules = [
     { id: 'penjadwalan-klien' as ActiveTab, label: 'Penjadwalan Klien', icon: CalendarClock, desc: 'Jadwal Sesi Klien, P.J. Konselor & Triase' },
@@ -105,7 +103,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
     { id: 'arsip-boas' as ActiveTab, label: 'Arsip BOAS', icon: FolderArchive, desc: 'Berkas Klinis & Rekam Terarsip' },
   ];
 
-  const boasModules = isBoasCounselor
+  const boasModules = isCounselorUser
     ? allBoasModules.filter((m) => m.id === 'laporan-sesi-konseling')
     : allBoasModules;
 
@@ -469,10 +467,8 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
                     <span>
                       {currentUser.role === 'admin'
                         ? 'Head Admin'
-                        : currentUser.role === 'boas_counselor'
-                        ? 'Konselor BOAS'
-                        : currentUser.role === 'counselor'
-                        ? 'Konselor (BOAS & RUTH)'
+                        : currentUser.role === 'boas_counselor' || currentUser.role === 'counselor'
+                        ? 'Konselor'
                         : currentUser.role === 'counselor_boas'
                         ? 'Admin BOAS'
                         : currentUser.role === 'counselor_ruth'

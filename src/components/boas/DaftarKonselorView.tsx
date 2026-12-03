@@ -98,7 +98,7 @@ export const DaftarKonselorView: React.FC<DaftarKonselorViewProps> = ({
       no_wa: item.no_wa,
       email: item.email,
       alamat: item.alamat || '',
-      posisi: item.posisi || 'Konselor BOAS',
+      posisi: item.posisi || 'Konselor',
       keahlian_spesialisasi: item.keahlian_spesialisasi || '',
       status_aktif: item.status_aktif,
     });
