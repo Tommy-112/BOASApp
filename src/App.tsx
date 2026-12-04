@@ -1760,6 +1760,7 @@ export default function App() {
                 daftarKonselor={daftarKonselor}
                 dataPengasuh={dataPengasuh}
                 dataBayi={dataBayi}
+                passwordResetRequests={passwordResetRequests}
                 currentUser={currentUser}
                 canEdit={canEdit}
                 isMaskedPHI={isMaskedPHI}

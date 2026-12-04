@@ -30,7 +30,8 @@ import {
   Check,
   MessageCircle,
   Download,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Activity
 } from 'lucide-react';
 import { KirimJadwalWAModal } from '../ruth/KirimJadwalWAModal';
 import {
@@ -52,7 +53,8 @@ import {
   DataBayi,
   UserAccount,
   TipeKlien,
-  StatusTriase
+  StatusTriase,
+  PasswordResetRequest
 } from '../../types';
 import { SearchHistoryDropdown } from '../common/SearchFilterBar';
 import { recordSearchHistory } from '../../utils/searchHistory';
@@ -81,6 +83,7 @@ interface DashboardCalendarViewProps {
   daftarKonselor?: DaftarKonselor[];
   dataPengasuh: DataPengasuh[];
   dataBayi: DataBayi[];
+  passwordResetRequests?: PasswordResetRequest[];
   currentUser: UserAccount;
   canEdit?: boolean;
   isMaskedPHI?: boolean;
@@ -106,6 +109,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
   daftarKonselor = [],
   dataPengasuh,
   dataBayi,
+  passwordResetRequests = [],
   currentUser,
   canEdit = true,
   isMaskedPHI = false,
@@ -422,6 +426,192 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
 
   const unassignedPengasuhList = pengasuhWeeklyAudit.filter((p) => p.isUnassigned);
 
+  // Top System Status Summary Card Metrics (scoped by appMode and user role, zero unmasked PII)
+  const todayIsoStr = formatDateISO(new Date());
+  const isHeadAdminUser = currentUser?.role === 'admin';
+  const canHandleBoasResets =
+    isHeadAdminUser || currentUser?.role === 'counselor_boas' || Boolean(currentUser?.permissions?.can_reset_password);
+  const canHandleRuthResets =
+    isHeadAdminUser || currentUser?.role === 'counselor_ruth' || Boolean(currentUser?.permissions?.can_reset_password);
+
+  const pendingBoasResetsCount = canHandleBoasResets
+    ? passwordResetRequests.filter(
+        (r) =>
+          r.status === 'Menunggu Reset' &&
+          (r.mode === 'BOAS' || (isHeadAdminUser && (r.mode === 'HEAD_ADMIN' || r.mode === 'ALL' || !r.mode)))
+      ).length
+    : 0;
+
+  const pendingRuthResetsCount = canHandleRuthResets
+    ? passwordResetRequests.filter(
+        (r) =>
+          r.status === 'Menunggu Reset' &&
+          (r.mode === 'RUTH' || (isHeadAdminUser && (r.mode === 'HEAD_ADMIN' || r.mode === 'ALL' || !r.mode)))
+      ).length
+    : 0;
+
+  const systemSummary = (() => {
+    if (appMode === 'BOAS') {
+      const activeSessionsCount = visiblePenjadwalanKlien.filter(
+        (k) => k.status_sesi === 'Aktif Konseling'
+      ).length;
+      const todaySessionsCount = visiblePenjadwalanKlien.filter(
+        (k) => (k.tanggal_jadwal || k.tgl_masuk) === todayIsoStr && k.status_sesi !== 'Selesai'
+      ).length;
+
+      const pendingSessionsCount = visiblePenjadwalanKlien.filter(
+        (k) => k.status_sesi === 'Menunggu Sesi'
+      ).length;
+
+      let unscheduledClientsCount = 0;
+      let weeklyUnscheduledAlertsCount = 0;
+      if (isAdmin) {
+        const scheduledIds = new Set(
+          penjadwalanKlien
+            .map((p) => p.formulir_klien_id || p.client_external_id || '')
+            .filter(Boolean)
+        );
+        const scheduledNames = new Set(
+          penjadwalanKlien
+            .map((p) => (p.nama || '').trim().toLowerCase())
+            .filter(Boolean)
+        );
+        const nowMs = Date.now();
+        formulirKlien.forEach((client) => {
+          const nameKey = (client.nama_lengkap || client.nama_panggilan || '').trim().toLowerCase();
+          const isScheduled =
+            (client.id && scheduledIds.has(client.id)) ||
+            (nameKey && scheduledNames.has(nameKey));
+          if (!isScheduled) {
+            unscheduledClientsCount += 1;
+            const regDateStr = client.timestamp || client.input_timestamp || client.created_at || '';
+            if (regDateStr) {
+              const regDate = new Date(regDateStr);
+              if (!isNaN(regDate.getTime())) {
+                const daysDiff = Math.floor((nowMs - regDate.getTime()) / (1000 * 60 * 60 * 24));
+                if (daysDiff >= 7) {
+                  weeklyUnscheduledAlertsCount += 1;
+                }
+              }
+            }
+          }
+        });
+      }
+
+      const urgentScheduleAlerts = visiblePenjadwalanKlien.filter((k) => {
+        if (k.status_sesi === 'Selesai') return false;
+        const isOverdueOrTodayPending =
+          k.status_sesi === 'Menunggu Sesi' &&
+          typeof k.tanggal_jadwal === 'string' &&
+          k.tanggal_jadwal.length > 0 &&
+          k.tanggal_jadwal <= todayIsoStr;
+        const isCriticalTriase = k.status_triase === 'Kode Merah' || k.status_triase === 'Kode Hitam';
+        return isOverdueOrTodayPending || isCriticalTriase;
+      }).length;
+
+      const pendingTasksCount = pendingSessionsCount + unscheduledClientsCount + pendingBoasResetsCount;
+      const recentAlertsCount = urgentScheduleAlerts + weeklyUnscheduledAlertsCount + pendingBoasResetsCount;
+
+      return {
+        activeSessions: {
+          count: activeSessionsCount,
+          subtext: `${todaySessionsCount} sesi terjadwal hari ini`,
+          targetTab: 'penjadwalan-klien' as const,
+        },
+        pendingTasks: {
+          count: pendingTasksCount,
+          subtext: isAdmin
+            ? `${pendingSessionsCount} menunggu sesi • ${unscheduledClientsCount} belum terjadwal`
+            : `${pendingSessionsCount} jadwal menunggu sesi`,
+          targetTab:
+            pendingSessionsCount === 0 && unscheduledClientsCount === 0 && pendingBoasResetsCount > 0
+              ? ('security-backup' as const)
+              : ('penjadwalan-klien' as const),
+        },
+        recentAlerts: {
+          count: recentAlertsCount,
+          subtext:
+            recentAlertsCount === 0
+              ? 'Tidak ada peringatan mendesak'
+              : `${urgentScheduleAlerts} sesi prioritas • ${pendingBoasResetsCount + weeklyUnscheduledAlertsCount} pengingat sistem`,
+          targetTab:
+            urgentScheduleAlerts === 0 && weeklyUnscheduledAlertsCount === 0 && pendingBoasResetsCount > 0
+              ? ('security-backup' as const)
+              : ('penjadwalan-klien' as const),
+        },
+      };
+    }
+
+    // RUTH Mode
+    const activeTodayShiftsCount = jadwalPengasuh.filter(
+      (j) =>
+        j.tanggal === todayIsoStr &&
+        (!j.status || j.status === 'Hadir' || j.status === 'Tukar Shift')
+    ).length;
+
+    const scheduledBabyNames = new Set<string>();
+    const scheduledBabyIds = new Set<string>();
+    jadwalPengasuh.forEach((j) => {
+      if (j.bayi_1) scheduledBabyNames.add(j.bayi_1.trim().toLowerCase());
+      if (j.bayi_2) scheduledBabyNames.add(j.bayi_2.trim().toLowerCase());
+      if (j.bayi_3) scheduledBabyNames.add(j.bayi_3.trim().toLowerCase());
+      if (j.bayi_1_id) scheduledBabyIds.add(String(j.bayi_1_id));
+      if (j.bayi_2_id) scheduledBabyIds.add(String(j.bayi_2_id));
+      if (j.bayi_3_id) scheduledBabyIds.add(String(j.bayi_3_id));
+    });
+
+    const unscheduledResidentBabiesCount = dataBayi.filter((b) => {
+      if (b.status !== 'Tinggal Di Yayasan') return false;
+      const nameKey = (b.nama || '').trim().toLowerCase();
+      return !(
+        (b.id && scheduledBabyIds.has(String(b.id))) ||
+        (nameKey && scheduledBabyNames.has(nameKey))
+      );
+    }).length;
+
+    const shiftAlertsCount = jadwalPengasuh.filter(
+      (j) => j.status === 'Tukar Shift' || j.status === 'Izin'
+    ).length;
+
+    const pendingTasksCount =
+      babiesNeedingCare.length + unassignedPengasuhList.length + pendingRuthResetsCount;
+    const recentAlertsCount =
+      unscheduledResidentBabiesCount +
+      shiftAlertsCount +
+      expiringRuthWeeks.length +
+      pendingRuthResetsCount;
+
+    return {
+      activeSessions: {
+        count: activeTodayShiftsCount,
+        subtext: `${activeBabies.length} bayi aktif • ${weekShifts.length} shift minggu ini`,
+        targetTab: 'jadwal-pengasuh' as const,
+      },
+      pendingTasks: {
+        count: pendingTasksCount,
+        subtext: `${babiesNeedingCare.length} bayi butuh 24j • ${unassignedPengasuhList.length} pengasuh kosong`,
+        targetTab:
+          babiesNeedingCare.length === 0 && unassignedPengasuhList.length === 0 && pendingRuthResetsCount > 0
+            ? ('security-backup' as const)
+            : ('jadwal-pengasuh' as const),
+      },
+      recentAlerts: {
+        count: recentAlertsCount,
+        subtext:
+          recentAlertsCount === 0
+            ? 'Semua jadwal & shift aman'
+            : `${shiftAlertsCount} perubahan shift • ${unscheduledResidentBabiesCount + expiringRuthWeeks.length} jadwal/retensi`,
+        targetTab:
+          unscheduledResidentBabiesCount === 0 &&
+          shiftAlertsCount === 0 &&
+          expiringRuthWeeks.length === 0 &&
+          pendingRuthResetsCount > 0
+            ? ('security-backup' as const)
+            : ('jadwal-pengasuh' as const),
+      },
+    };
+  })();
+
   // Helpers for BOAS Day Timeline Modal (Default 1 Jam / 60 Menit)
   const openDayTimelineModal = (dateStr: string) => {
     setDayTimelineModalDate(dateStr);
@@ -731,6 +921,128 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
 
   return (
     <div className="space-y-6" onMouseUp={handleSlotMouseUp}>
+      {/* System Status Summary Card */}
+      <div className="bg-white rounded-2xl border border-purple-200/80 shadow-sm overflow-hidden">
+        <div className="px-4 sm:px-6 py-3 bg-purple-50/70 border-b border-purple-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-[#3E0F8D]" />
+            <h2 className="text-xs sm:text-sm font-extrabold text-[#3E0F8D] uppercase tracking-wider">
+              Ringkasan Status Sistem ({appMode})
+            </h2>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg border ${
+              systemSummary.recentAlerts.count > 0
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            }`}
+          >
+            {systemSummary.recentAlerts.count > 0 ? (
+              <>
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>{systemSummary.recentAlerts.count} Peringatan Perlu Tinjauan</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Semua Sistem Terkendali</span>
+              </>
+            )}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+          {/* Active Sessions */}
+          <button
+            type="button"
+            onClick={() => onNavigateToTab?.(systemSummary.activeSessions.targetTab)}
+            disabled={!onNavigateToTab}
+            className={`p-4 sm:px-6 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors ${
+              onNavigateToTab ? 'hover:bg-purple-50/40 cursor-pointer' : 'cursor-default'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Sesi Aktif
+              </p>
+              <p className="text-2xl sm:text-3xl font-black text-[#3E0F8D] tabular-nums mt-0.5">
+                {systemSummary.activeSessions.count}
+              </p>
+              <p className="text-xs text-slate-500 mt-1 truncate">
+                {systemSummary.activeSessions.subtext}
+              </p>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-purple-100 text-[#3E0F8D] flex items-center justify-center shrink-0">
+              <CalendarCheck className="w-5 h-5" />
+            </div>
+          </button>
+
+          {/* Pending Tasks */}
+          <button
+            type="button"
+            onClick={() => onNavigateToTab?.(systemSummary.pendingTasks.targetTab)}
+            disabled={!onNavigateToTab}
+            className={`p-4 sm:px-6 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors ${
+              onNavigateToTab ? 'hover:bg-amber-50/40 cursor-pointer' : 'cursor-default'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Tugas Tertunda
+              </p>
+              <p className="text-2xl sm:text-3xl font-black text-amber-600 tabular-nums mt-0.5">
+                {systemSummary.pendingTasks.count}
+              </p>
+              <p className="text-xs text-slate-500 mt-1 truncate">
+                {systemSummary.pendingTasks.subtext}
+              </p>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
+          </button>
+
+          {/* Recent Alerts */}
+          <button
+            type="button"
+            onClick={() => onNavigateToTab?.(systemSummary.recentAlerts.targetTab)}
+            disabled={!onNavigateToTab}
+            className={`p-4 sm:px-6 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors ${
+              onNavigateToTab ? 'hover:bg-rose-50/40 cursor-pointer' : 'cursor-default'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Peringatan Terbaru
+              </p>
+              <p
+                className={`text-2xl sm:text-3xl font-black tabular-nums mt-0.5 ${
+                  systemSummary.recentAlerts.count > 0 ? 'text-rose-600' : 'text-emerald-600'
+                }`}
+              >
+                {systemSummary.recentAlerts.count}
+              </p>
+              <p className="text-xs text-slate-500 mt-1 truncate">
+                {systemSummary.recentAlerts.subtext}
+              </p>
+            </div>
+            <div
+              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                systemSummary.recentAlerts.count > 0
+                  ? 'bg-rose-100 text-rose-600'
+                  : 'bg-emerald-100 text-emerald-600'
+              }`}
+            >
+              {systemSummary.recentAlerts.count > 0 ? (
+                <AlertTriangle className="w-5 h-5" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5" />
+              )}
+            </div>
+          </button>
+        </div>
+      </div>
+
       {/* Top Banner / Header */}
       <div className="bg-gradient-to-r from-[#3E0F8D] via-[#5C16C5] to-[#9564DD] rounded-2xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden">
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
