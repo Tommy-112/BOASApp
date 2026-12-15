@@ -315,7 +315,87 @@ async function startServer() {
     };
   };
 
-  // ===================== AUTH ENDPOINTS =====================
+  // ===================== AUTH & BOOTSTRAP ENDPOINTS =====================
+
+  app.get(
+    '/api/auth/bootstrap-status',
+    asyncHandler(async (_req, res) => {
+      const status = await db.getBootstrapStatus();
+      res.json({ success: true, ...status });
+    })
+  );
+
+  app.post(
+    '/api/auth/bootstrap-admin',
+    authRateLimiter,
+    asyncHandler(async (req, res) => {
+      const { username, name, email, password } = req.body || {};
+      try {
+        const createdUser = await db.bootstrapInitialAdmin({
+          username: String(username || ''),
+          name: String(name || ''),
+          email: String(email || ''),
+          password: String(password || ''),
+        });
+        const token = createAuthToken(createdUser);
+        const verified = verifyAuthToken(token);
+        if (verified) {
+          activeSessionLastSeen.set(getSessionKey(verified), Date.now());
+        }
+        return res.status(201).json({
+          success: true,
+          token,
+          user: createdUser,
+          message: 'Akun Head Admin pertama berhasil dibuat.',
+        });
+      } catch (err: any) {
+        const msg = String(err?.message || 'Gagal membuat Head Admin awal.');
+        const status = msg.includes('sudah terdaftar') ? 409 : 400;
+        return res.status(status).json({ success: false, error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/auth/bootstrap-restore',
+    authRateLimiter,
+    asyncHandler(async (req, res) => {
+      const status = await db.getBootstrapStatus();
+      if (status.hasAccounts) {
+        return res.status(403).json({
+          success: false,
+          error: 'Pemulihan awal tanpa login hanya diizinkan saat database akun masih kosong. Silakan login terlebih dahulu.',
+        });
+      }
+      const { passphrase, encryptedData } = req.body || {};
+      if (!encryptedData || typeof encryptedData !== 'object') {
+        return res.status(400).json({
+          success: false,
+          error: 'File snapshot backup .json terenkripsi wajib diunggah.',
+        });
+      }
+      try {
+        const result = await db.restoreBackup(encryptedData, String(passphrase || ''), 'ALL');
+        await db.recordAuditLog(
+          'Disaster Recovery Bootstrap',
+          'admin',
+          'BACKUP_RESTORE',
+          'Database Backup',
+          `Pemulihan darurat ke database kosong selesai (${result.scope}, ${result.recordsCount} rekaman dipulihkan).`
+        );
+        return res.json({
+          success: true,
+          message: `Database berhasil dipulihkan (${result.recordsCount} rekaman termasuk akun pengguna). Silakan login menggunakan akun yang dipulihkan.`,
+          result,
+        });
+      } catch (err: any) {
+        return res.status(400).json({
+          success: false,
+          error: err?.message || 'Gagal memulihkan database dari backup.',
+        });
+      }
+    })
+  );
 
   app.post(
     '/api/auth/login',
@@ -749,7 +829,7 @@ async function startServer() {
         return res.status(400).json({ success: false, error: 'Mode yayasan harus BOAS atau RUTH.' });
       }
 
-      if (targetUser.id === 'usr-lael' && ((role && role !== 'admin') || (account_type && account_type !== 'admin'))) {
+      if (targetUser.role === 'admin' && ((role && role !== 'admin') || (account_type && account_type !== 'admin'))) {
         return res.status(400).json({
           success: false,
           error: 'Peran akun Head Admin utama sistem terproteksi dan tidak dapat diubah.',
@@ -810,7 +890,7 @@ async function startServer() {
         return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
       }
 
-      if (id === 'usr-lael' || targetUser.role === 'admin') {
+      if (targetUser.role === 'admin') {
         return res.status(403).json({
           success: false,
           error: 'Akun Head Admin utama yayasan tidak dapat dihapus.',
@@ -880,7 +960,7 @@ async function startServer() {
         u.username.toLowerCase() === reqItem.username.toLowerCase() ||
         (reqItem.email && u.email && u.email.toLowerCase() === reqItem.email.toLowerCase())
     );
-    if (isAdminAccount(targetUser) || reqItem.username.toLowerCase() === 'kaklael') {
+    if (isAdminAccount(targetUser)) {
       return 'HEAD_ADMIN';
     }
     if (reqItem.mode === 'RUTH' || targetUser?.mode === 'RUTH') return 'RUTH';
@@ -1322,8 +1402,7 @@ async function startServer() {
       const isCounselor =
         actor.account_type === 'counselor' ||
         actor.role === 'boas_counselor' ||
-        actor.role === 'counselor' ||
-        actor.username?.toLowerCase() === 'kakeriska';
+        actor.role === 'counselor';
       if (isCounselor || (actor.role !== 'admin' && actor.role !== 'counselor_boas')) {
         return res.status(403).json({
           success: false,
@@ -2383,24 +2462,53 @@ async function startServer() {
         error: 'Akses Ditolak: Hanya Admin BOAS yang berhak melakukan sinkronisasi Google Form.',
       });
     }
-    const pulledRecords = await db.pullGoogleFormsResponses();
-    await db.recordAuditLog(
-      actor.name,
-      actor.role,
-      'GFORM_SYNC',
-      'Formulir Klien',
-      `Tarik Data GForm Berhasil: Menarik ${pulledRecords.length} respons baru secara otomatis dengan hashing instan`
-    );
-    res.json({
-      success: true,
-      message: `Berhasil menarik ${pulledRecords.length} data formulir Google Form klien`,
-      pulledCount: pulledRecords.length,
-      records: pulledRecords,
-    });
+
+    const { accessToken, sourceType, resourceIdOrUrl, sheetRange, targetMode: bodyTargetMode } = req.body || {};
+    const targetMode: 'klien' | 'calon_konselor' =
+      req.path.includes('calon-konselor') || bodyTargetMode === 'calon_konselor'
+        ? 'calon_konselor'
+        : 'klien';
+
+    try {
+      const result = await db.pullGoogleFormsResponses({
+        accessToken: typeof accessToken === 'string' ? accessToken : '',
+        sourceType: sourceType === 'forms' ? 'forms' : 'sheets',
+        resourceIdOrUrl: typeof resourceIdOrUrl === 'string' ? resourceIdOrUrl : '',
+        sheetRange: typeof sheetRange === 'string' ? sheetRange : '',
+        targetMode,
+        actorId: actor.id || actor.name,
+      });
+
+      const entityLabel = targetMode === 'calon_konselor' ? 'Calon Konselor' : 'Formulir Klien';
+      await db.recordAuditLog(
+        actor.name,
+        actor.role,
+        'GFORM_SYNC',
+        entityLabel,
+        `Sinkronisasi Privat Google API (${sourceType === 'forms' ? 'Forms API' : 'Sheets API'}): ${result.records.length} data baru diimpor (${result.skippedCount} duplikat dilewati)`
+      );
+
+      res.json({
+        success: true,
+        message: `Berhasil menyinkronkan ${result.records.length} data baru (${result.skippedCount} data duplikat dilewati).`,
+        pulledCount: result.records.length,
+        skippedCount: result.skippedCount,
+        totalFetched: result.totalFetched,
+        records: result.records,
+      });
+    } catch (err: any) {
+      const msg = String(err?.message || 'Gagal menyinkronkan Google Form privat.');
+      const status = msg.includes('401') ? 401 : msg.includes('403') ? 403 : 400;
+      return res.status(status).json({
+        success: false,
+        error: msg,
+      });
+    }
   });
 
   app.post('/api/boas/formulir-klien/sync-gform', handleGFormSync);
   app.post('/api/boas/daftar-klien/sync-gform', handleGFormSync);
+  app.post('/api/boas/calon-konselor/sync-gform', handleGFormSync);
   app.post('/api/boas/gform-sync', handleGFormSync);
   app.post('/api/boas/sync-gform', handleGFormSync);
 
@@ -3006,34 +3114,27 @@ async function startServer() {
 
   app.post(
     '/api/security/audit-logs/bulk-delete',
-    asyncHandler(async (req, res) => {
-      const actor = await resolveActor(req);
-      if (actor.role !== 'admin') {
-        return res.status(403).json({
-          success: false,
-          error: 'Akses Ditolak: Hanya Head Admin yang dapat menghapus log audit trail.',
-        });
-      }
-      const rawIds: string[] = Array.isArray(req.body?.ids)
-        ? req.body.ids.filter((x: unknown): x is string => typeof x === 'string').map((x: string) => x.trim()).filter(Boolean)
-        : [];
-      const ids: string[] = Array.from(new Set<string>(rawIds)).slice(0, 500);
-      if (ids.length === 0) {
-        return res.status(400).json({ success: false, error: 'Pilih minimal satu entri log audit untuk dihapus.' });
-      }
-      const deletedCount = await db.deleteAuditLogsByIds(ids);
-      if (deletedCount > 0) {
-        await db.recordAuditLog(
-          actor.name,
-          actor.role,
-          'DELETE',
-          'Audit Trail',
-          `Head Admin ${actor.name} menghapus permanen ${deletedCount} entri log audit terpilih.`
-        );
-      }
-      res.json({ success: true, deletedCount, message: `${deletedCount} entri audit log dihapus.` });
+    asyncHandler(async (_req, res) => {
+      return res.status(403).json({
+        success: false,
+        error: 'Audit log bersifat immutable dan tidak dapat diubah atau dihapus (FR-4.1).',
+      });
     })
   );
+
+  app.delete('/api/security/audit-logs*', (_req, res) => {
+    return res.status(403).json({
+      success: false,
+      error: 'Audit log bersifat immutable dan tidak dapat diubah atau dihapus (FR-4.1).',
+    });
+  });
+
+  app.put('/api/security/audit-logs*', (_req, res) => {
+    return res.status(403).json({
+      success: false,
+      error: 'Audit log bersifat immutable dan tidak dapat diubah atau dihapus (FR-4.1).',
+    });
+  });
 
   app.post(
     '/api/security/audit-export',
@@ -3077,6 +3178,14 @@ async function startServer() {
     }
 
     const { passphrase, scope: rawRequestedScope } = req.body || {};
+    const effectivePassphrase = String(passphrase || '').trim() || String(process.env.BACKUP_PASSPHRASE || '').trim();
+    if (effectivePassphrase.length < 8) {
+      return res.status(400).json({
+        success: false,
+        error: 'Passphrase enkripsi backup wajib diisi minimal 8 karakter.',
+      });
+    }
+
     const requestedScope =
       rawRequestedScope === 'BOAS' || rawRequestedScope === 'RUTH' || rawRequestedScope === 'ALL'
         ? rawRequestedScope
@@ -3092,7 +3201,7 @@ async function startServer() {
     const effectiveScope: 'ALL' | 'BOAS' | 'RUTH' =
       actor.role === 'admin' ? requestedScope || 'ALL' : actorScope;
 
-    const { meta, packageData } = await db.createBackup(actor.name, passphrase, effectiveScope);
+    const { meta, packageData } = await db.createBackup(actor.name, effectivePassphrase, effectiveScope);
     await db.recordAuditLog(
       actor.name,
       actor.role,

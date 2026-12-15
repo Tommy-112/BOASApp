@@ -204,6 +204,104 @@ export const signOutGoogleCalendar = async (): Promise<void> => {
   notifyAuthListeners(null, null);
 };
 
+let cachedFormsAccessToken: string | null = null;
+let currentFormsGoogleUser: User | null = null;
+
+export const getGoogleFormsAccessToken = (): string | null => cachedFormsAccessToken;
+export const getCurrentGoogleFormsUser = (): User | null => currentFormsGoogleUser;
+
+export const signInWithGoogleFormsAndSheets = async (): Promise<{
+  user: User;
+  accessToken: string;
+} | null> => {
+  await loadGsiScript();
+
+  if (typeof window === 'undefined' || !(window as any).google?.accounts?.oauth2) {
+    throw new Error('Google Identity Services belum siap. Harap muat ulang halaman.');
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    try {
+      const tokenClient = (window as any).google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope:
+          'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/forms.responses.readonly https://www.googleapis.com/auth/forms.body.readonly email profile openid',
+        callback: async (tokenResponse: any) => {
+          if (settled) return;
+          settled = true;
+
+          if (tokenResponse.error) {
+            if (tokenResponse.error === 'popup_closed' || tokenResponse.error === 'user_cancelled') {
+              return resolve(null);
+            }
+            let friendlyMessage = 'Gagal memperoleh izin akses baca Google Forms/Sheets.';
+            if (tokenResponse.error === 'access_denied') {
+              friendlyMessage =
+                'Akses Ditolak (Error 403): Email Google Anda belum diizinkan pada proyek Google Cloud Console atau izin dibatalkan.';
+            } else if (tokenResponse.error === 'popup_blocked_by_browser') {
+              friendlyMessage = 'Jendela pop-up login Google diblokir browser. Harap izinkan pop-up lalu coba kembali.';
+            }
+            return reject(new Error(friendlyMessage));
+          }
+
+          const token = tokenResponse.access_token;
+          cachedFormsAccessToken = token;
+
+          try {
+            const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            const profile = userRes.ok ? await userRes.json() : {};
+            const googleUser: User = {
+              email: profile.email || null,
+              displayName: profile.name || profile.email || 'Akun Google',
+              photoURL: profile.picture || null,
+              uid: profile.sub || `gf-${Date.now()}`,
+            } as unknown as User;
+            currentFormsGoogleUser = googleUser;
+            resolve({ user: googleUser, accessToken: token });
+          } catch {
+            const fallbackUser: User = {
+              email: 'Akun Google Terhubung',
+              displayName: 'Google Forms/Sheets User',
+              photoURL: null,
+              uid: `gf-${Date.now()}`,
+            } as unknown as User;
+            currentFormsGoogleUser = fallbackUser;
+            resolve({ user: fallbackUser, accessToken: token });
+          }
+        },
+        error_callback: (err: any) => {
+          if (settled) return;
+          settled = true;
+          if (err?.type === 'popup_closed') return resolve(null);
+          reject(new Error(err?.message || 'Gagal membuka jendela otorisasi Google.'));
+        },
+      });
+
+      tokenClient.requestAccessToken({ prompt: 'consent' });
+    } catch (err: any) {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    }
+  });
+};
+
+export const signOutGoogleFormsAndSheets = async (): Promise<void> => {
+  if (cachedFormsAccessToken && typeof window !== 'undefined' && (window as any).google?.accounts?.oauth2) {
+    try {
+      (window as any).google.accounts.oauth2.revoke(cachedFormsAccessToken, () => {});
+    } catch {
+      // ignore revoke errors
+    }
+  }
+  cachedFormsAccessToken = null;
+  currentFormsGoogleUser = null;
+};
+
 export interface CalendarEventPayload {
   summary: string;
   description: string;

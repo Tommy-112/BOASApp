@@ -82,7 +82,8 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
   const [selectedBackupScope, setSelectedBackupScope] = useState<'ALL' | 'BOAS' | 'RUTH'>(
     isHeadAdmin ? 'ALL' : lockedBackupScope
   );
-  const [backupPassphrase, setBackupPassphrase] = useState('BoasRuthSecurePass2026!');
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [showBackupPassphrase, setShowBackupPassphrase] = useState(false);
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [backupResult, setBackupResult] = useState<any | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -91,7 +92,8 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
     setSelectedBackupScope(isHeadAdmin ? 'ALL' : lockedBackupScope);
   }, [isHeadAdmin, lockedBackupScope]);
 
-  const [restorePassphrase, setRestorePassphrase] = useState('BoasRuthSecurePass2026!');
+  const [restorePassphrase, setRestorePassphrase] = useState('');
+  const [showRestorePassphrase, setShowRestorePassphrase] = useState(false);
   const [restorePayload, setRestorePayload] = useState('');
   const [restoreFileName, setRestoreFileName] = useState<string | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
@@ -182,8 +184,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
           target?.role === 'admin' ||
           target?.role === 'counselor_boas' ||
           target?.role === 'counselor_ruth' ||
-          target?.account_type === 'admin' ||
-          r.username.toLowerCase() === 'kaklael';
+          target?.account_type === 'admin';
         return !isTargetAdmin;
       });
 
@@ -222,12 +223,29 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
 
   const effectiveBackupScope: 'ALL' | 'BOAS' | 'RUTH' = isHeadAdmin ? selectedBackupScope : lockedBackupScope;
 
+  const generateBackupPassphrase = () => {
+    const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*';
+    const bytes = new Uint32Array(20);
+    window.crypto.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) {
+      out += charset[bytes[i] % charset.length];
+    }
+    setBackupPassphrase(out);
+    setShowBackupPassphrase(true);
+    setBackupError(null);
+  };
+
   const handleCreateBackup = async () => {
+    if (backupPassphrase.trim().length < 8) {
+      setBackupError('Kunci passphrase enkripsi minimal 8 karakter.');
+      return;
+    }
     setIsBackingUp(true);
     setBackupResult(null);
     setBackupError(null);
     try {
-      const res = await onCreateBackup(backupPassphrase, effectiveBackupScope);
+      const res = await onCreateBackup(backupPassphrase.trim(), effectiveBackupScope);
       setBackupResult(res);
       showToast?.(`Snapshot cadangan database (${effectiveBackupScope}) terenkripsi AES-256 berhasil dibuat!`, 'success');
 
@@ -552,7 +570,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
       showToast?.('Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif digunakan.', 'error');
       return;
     }
-    if (user.role === 'admin' || user.id === 'usr-lael') {
+    if (user.role === 'admin') {
       showToast?.('Akun Head Admin utama yayasan terproteksi dan tidak dapat dihapus.', 'error');
       return;
     }
@@ -599,7 +617,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
     if (!selectedResetRequest) return;
     const isTargetHeadAdmin = availableUsers.some(
       (u: UserAccount) => u.username.toLowerCase() === selectedResetRequest.username.toLowerCase() && u.role === 'admin'
-    ) || selectedResetRequest.username.toLowerCase() === 'kaklael';
+    );
     if (isTargetHeadAdmin && currentUser.role !== 'admin') {
       showToast?.('Akses Ditolak: Hanya Head Admin yang berhak mereset password akun Head Admin.', 'error');
       return;
@@ -817,21 +835,39 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   )}
 
                   <div>
-                    <label className="block font-bold text-gray-700 mb-1">
-                      Kunci Enkripsi Master / Passphrase *
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block font-bold text-gray-700">
+                        Kunci Enkripsi Master / Passphrase * (min. 8 karakter)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={generateBackupPassphrase}
+                        className="text-[11px] font-bold text-[#3E0F8D] hover:underline cursor-pointer"
+                      >
+                        Buat Passphrase Acak
+                      </button>
+                    </div>
                     <div className="relative">
                       <Key className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
                       <input
                         id="backup-passphrase-input"
-                        type="text"
+                        type={showBackupPassphrase ? 'text' : 'password'}
                         value={backupPassphrase}
                         onChange={(e) => setBackupPassphrase(e.target.value)}
-                        className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                        placeholder="Masukkan passphrase unik minimal 8 karakter..."
+                        className="w-full pl-9 pr-9 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
                       />
+                      <button
+                        type="button"
+                        onClick={() => setShowBackupPassphrase((p) => !p)}
+                        className="absolute right-2.5 top-2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                        title={showBackupPassphrase ? 'Sembunyikan' : 'Tampilkan'}
+                      >
+                        {showBackupPassphrase ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
                     </div>
                     <p className="text-[11px] text-gray-500 mt-1">
-                      Kunci ini mendrive derivasi kunci PBKDF2-SHA256 (100.000 iterasi). Simpan kunci ini di brankas aman.
+                      Kunci ini mendrive derivasi kunci PBKDF2-SHA256 (100.000 iterasi). Simpan kunci ini dengan aman karena diperlukan saat memulihkan backup.
                     </p>
                   </div>
 
@@ -844,6 +880,9 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                       {(effectiveBackupScope === 'ALL' || effectiveBackupScope === 'RUTH') && (
                         <li>Database RUTH (Pengasuh, Bayi, Jadwal Shift, Arsip RUTH &amp; Akun RUTH)</li>
                       )}
+                      {effectiveBackupScope === 'ALL' && (
+                        <li>Log Audit Trail &amp; Kredensial Akun Ter-hash untuk pemulihan darurat lengkap</li>
+                      )}
                     </ul>
                   </div>
                 </div>
@@ -853,7 +892,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                 <button
                   id="btn-create-backup"
                   onClick={handleCreateBackup}
-                  disabled={isBackingUp || !backupPassphrase}
+                  disabled={isBackingUp || backupPassphrase.trim().length < 8}
                   className="w-full flex items-center justify-center space-x-2 bg-[#3E0F8D] hover:bg-[#2e096d] text-white py-2.5 rounded-xl font-bold text-xs shadow-xs transition-all disabled:opacity-50 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
@@ -935,12 +974,23 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                     <label className="block font-bold text-gray-700 mb-1">
                       Kunci Passphrase Dekripsi * <span className="font-normal text-gray-400">(untuk file backup terenkripsi)</span>
                     </label>
-                    <input
-                      type="text"
-                      value={restorePassphrase}
-                      onChange={(e) => setRestorePassphrase(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showRestorePassphrase ? 'text' : 'password'}
+                        value={restorePassphrase}
+                        onChange={(e) => setRestorePassphrase(e.target.value)}
+                        placeholder="Masukkan passphrase yang digunakan saat backup dibuat..."
+                        className="w-full pl-3 pr-9 py-2 border border-gray-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-[#9564DD] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRestorePassphrase((p) => !p)}
+                        className="absolute right-2.5 top-2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                        title={showRestorePassphrase ? 'Sembunyikan' : 'Tampilkan'}
+                      >
+                        {showRestorePassphrase ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
 
                   <div>
@@ -1350,7 +1400,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                   {filteredUsers.map((user) => {
                     const isHeadAdminUser = currentUser.role === 'admin';
                     const isSelf = user.id === currentUser.id;
-                    const isTargetHeadAdmin = user.role === 'admin' || user.id === 'usr-lael';
+                    const isTargetHeadAdmin = user.role === 'admin';
                     const isTargetNormalAdmin =
                       user.role === 'counselor_boas' ||
                       user.role === 'counselor_ruth' ||
@@ -1675,8 +1725,7 @@ export const SecurityBackupView: React.FC<SecurityBackupViewProps> = ({
                                 u.role === 'counselor_boas' ||
                                 u.role === 'counselor_ruth' ||
                                 u.account_type === 'admin')
-                          ) ||
-                          req.username.toLowerCase() === 'kaklael';
+                          );
                         const canResolveThisRequest = !isReqAdmin || currentUser.role === 'admin';
                         return canResolveThisRequest ? (
                           <button

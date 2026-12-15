@@ -11,7 +11,6 @@ import {
   Eye, 
   PlusCircle, 
   Edit2, 
-  Trash2, 
   Database, 
   Calendar, 
   CalendarDays, 
@@ -27,7 +26,8 @@ import {
   FolderOpen,
   ArrowLeft,
   ChevronRight,
-  FileDown
+  FileDown,
+  Trash2
 } from 'lucide-react';
 import { AppMode, AuditLog, UserAccount } from '../../types';
 import { exportAuditLogsToPdf } from '../../utils/auditPdfExport';
@@ -39,7 +39,6 @@ interface AuditLogsViewProps {
   currentUser?: UserAccount;
   appMode?: AppMode;
   showToast?: (text: string, type?: 'success' | 'error') => void;
-  onBulkDelete?: (ids: string[]) => Promise<void>;
 }
 
 const MONTH_NAMES_ID: { [key: string]: string } = {
@@ -69,15 +68,12 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   currentUser,
   appMode = 'BOAS',
   showToast,
-  onBulkDelete,
 }) => {
   // Folder Navigation State (null = folder grid view, or string ym like '2026-10')
   const [selectedFolderMonth, setSelectedFolderMonth] = useState<string | null>(null);
 
-  // Bulk Selection states
+  // Bulk Selection states (for PDF/JSON export only; logs are immutable per FR-4.1)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
-  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
   // Table search & filter states
   const [searchTerm, setSearchTerm] = useState('');
@@ -567,21 +563,6 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     }
   };
 
-  const handleConfirmBulkDelete = async () => {
-    if (!onBulkDelete || selectedIds.size === 0) return;
-    const ids = Array.from(selectedIds);
-    setIsBulkDeleting(true);
-    try {
-      await onBulkDelete(ids);
-      setSelectedIds(new Set());
-      setIsBulkDeleteConfirmOpen(false);
-    } catch (err: any) {
-      showToast?.(err?.message || 'Gagal menghapus log audit terpilih', 'error');
-    } finally {
-      setIsBulkDeleting(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
       {/* Top Banner */}
@@ -631,23 +612,6 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                   <span>JSON ({selectedIds.size})</span>
                 </button>
               </>
-            )}
-            {onBulkDelete && (
-              <button
-                id="btn-audit-bulk-delete"
-                type="button"
-                disabled={selectedIds.size === 0 || isBulkDeleting}
-                onClick={() => setIsBulkDeleteConfirmOpen(true)}
-                className={`flex items-center space-x-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-all ${
-                  selectedIds.size > 0
-                    ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-xs cursor-pointer'
-                    : 'bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed'
-                }`}
-                title={selectedIds.size > 0 ? `Hapus permanen ${selectedIds.size} log terpilih` : 'Centang log di samping untuk menghapus'}
-              >
-                <Trash2 className="w-4 h-4" />
-                {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
-              </button>
             )}
             <button
               id="btn-export-audit-logs"
@@ -954,23 +918,6 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                     <span>JSON ({selectedIds.size})</span>
                   </button>
                 </>
-              )}
-              {onBulkDelete && (
-                <button
-                  id="btn-folder-audit-bulk-delete"
-                  type="button"
-                  disabled={selectedIds.size === 0 || isBulkDeleting}
-                  onClick={() => setIsBulkDeleteConfirmOpen(true)}
-                  className={`flex items-center space-x-1.5 px-2.5 py-2 rounded-xl text-xs font-bold border transition-all ${
-                    selectedIds.size > 0
-                      ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-xs cursor-pointer'
-                      : 'bg-white text-gray-400 border-purple-200 cursor-not-allowed'
-                  }`}
-                  title={selectedIds.size > 0 ? `Hapus permanen ${selectedIds.size} log terpilih` : 'Centang log di bawah untuk menghapus'}
-                >
-                  <Trash2 className="w-4 h-4" />
-                  {selectedIds.size > 0 && <span>{selectedIds.size}</span>}
-                </button>
               )}
               <button
                 id="btn-download-active-folder-audit"
@@ -1394,65 +1341,6 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                     ? 'Menyiapkan Unduhan...'
                     : `Unduh Laporan (${exportFormat.toUpperCase()})`}
                 </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Bulk Delete Audit Logs Confirmation Modal */}
-      {isBulkDeleteConfirmOpen && (
-        <div
-          id="audit-bulk-delete-modal"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-gray-200 space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div className="flex items-center space-x-2.5">
-                <div className="p-2 rounded-xl bg-red-100 text-red-600">
-                  <Trash2 className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-base text-gray-900 leading-tight">
-                    Hapus Permanen {selectedIds.size} Log Audit
-                  </h3>
-                  <span className="text-xs text-gray-500">Khusus Head Admin</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsBulkDeleteConfirmOpen(false)}
-                disabled={isBulkDeleting}
-                className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-gray-700 leading-relaxed">
-              Apakah Anda yakin ingin menghapus secara permanen{' '}
-              <strong className="text-red-700">{selectedIds.size} entri log audit terpilih</strong> dari database?
-              Tindakan ini tidak dapat dibatalkan.
-            </p>
-
-            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-100">
-              <button
-                type="button"
-                onClick={() => setIsBulkDeleteConfirmOpen(false)}
-                disabled={isBulkDeleting}
-                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                id="btn-confirm-audit-bulk-delete"
-                type="button"
-                onClick={handleConfirmBulkDelete}
-                disabled={isBulkDeleting}
-                className="flex items-center space-x-1.5 px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{isBulkDeleting ? 'Menghapus...' : `Ya, Hapus (${selectedIds.size})`}</span>
               </button>
             </div>
           </div>

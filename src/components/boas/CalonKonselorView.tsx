@@ -40,6 +40,7 @@ interface CalonKonselorViewProps {
   canCreateAccount?: boolean;
   isHeadAdmin?: boolean;
   onCreateLinkedAccount?: (payload: CreateLinkedAccountPayload) => Promise<void>;
+  onRefreshData?: () => Promise<void>;
 }
 
 export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
@@ -56,6 +57,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
   canCreateAccount = false,
   isHeadAdmin = false,
   onCreateLinkedAccount,
+  onRefreshData,
 }) => {
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; nama: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; nama: string } | null>(null);
@@ -690,6 +692,7 @@ export const CalonKonselorView: React.FC<CalonKonselorViewProps> = ({
             await onAdd(rec);
           }
         }}
+        onSyncComplete={onRefreshData}
       />
 
       {onCreateLinkedAccount && (

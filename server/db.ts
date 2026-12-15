@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { Pool, PoolClient, types } from 'pg';
 import {
   PenjadwalanKlien,
@@ -20,6 +22,12 @@ import {
 } from '../src/types.ts';
 import { generateSqlDdlSchema } from '../src/schema/dbdiagram.ts';
 import { getOneMonthCutoffDateStr } from '../src/utils/shiftCoverage.ts';
+import {
+  detectKonselingColumnMapping,
+  buildRecordsFromMapping,
+  mapParsedRecordToFormulirKlien,
+  mapParsedRecordToCalonKonselor,
+} from '../src/utils/konselingCsvParser.ts';
 import {
   computeRecordHash,
   encryptDatabaseSnapshot,
@@ -69,84 +77,13 @@ pool.on('error', (err) => {
   console.error('[DB] Unexpected PostgreSQL pool error:', err);
 });
 
-export const PRESET_USERS: UserAccount[] = [
-  {
-    id: 'usr-lael',
-    username: 'KakLael',
-    password: encryptPassword('Lael123'),
-    name: 'KakLael',
-    role: 'admin',
-    account_type: 'admin',
-    mode: 'BOAS',
-    avatar: '',
-    email: '',
-    created_at: '2026-01-01T00:00:00.000Z',
-    permissions: {
-      can_view_audit_trail: true,
-      can_create_account: true,
-      can_reset_password: true,
-      can_manage_backup: true,
-      can_delete_account: true,
-    },
-  },
-  {
-    id: 'usr-grace',
-    username: 'KakGrace',
-    password: encryptPassword('Grace123'),
-    name: 'KakGrace',
-    role: 'counselor_boas',
-    account_type: 'admin',
-    mode: 'BOAS',
-    avatar: '',
-    email: '',
-    created_at: '2026-01-01T00:00:00.000Z',
-    permissions: {
-      can_view_audit_trail: false,
-      can_create_account: false,
-      can_reset_password: false,
-      can_manage_backup: false,
-      can_delete_account: false,
-    },
-  },
-  {
-    id: 'usr-conny',
-    username: 'KakConny',
-    password: encryptPassword('Conny123'),
-    name: 'KakConny',
-    role: 'counselor_ruth',
-    account_type: 'admin',
-    mode: 'RUTH',
-    avatar: '',
-    email: '',
-    created_at: '2026-01-01T00:00:00.000Z',
-    permissions: {
-      can_view_audit_trail: false,
-      can_create_account: false,
-      can_reset_password: false,
-      can_manage_backup: false,
-      can_delete_account: false,
-    },
-  },
-  {
-    id: 'usr-eriska',
-    username: 'KakEriska',
-    password: encryptPassword('Eriska123'),
-    name: 'Kak Eriska',
-    role: 'counselor',
-    account_type: 'counselor',
-    mode: 'BOAS',
-    avatar: '',
-    email: 'eriska@boas.org',
-    created_at: '2026-02-01T00:00:00.000Z',
-    permissions: {
-      can_view_audit_trail: false,
-      can_create_account: false,
-      can_reset_password: false,
-      can_manage_backup: false,
-      can_delete_account: false,
-    },
-  },
-];
+const ADMIN_DEFAULT_PERMISSIONS = {
+  can_view_audit_trail: true,
+  can_create_account: true,
+  can_reset_password: true,
+  can_manage_backup: true,
+  can_delete_account: true,
+};
 
 // ---- Value coercion helpers ----
 
@@ -314,31 +251,47 @@ class DatabaseStore {
 
     await pool.query(`ALTER TABLE database_backups ADD COLUMN IF NOT EXISTS scope VARCHAR(20) DEFAULT 'ALL'`);
 
-    // Seed initial preset accounts ONLY if account table is completely empty
-    const { rows: countRows } = await pool.query('SELECT COUNT(*)::int AS cnt FROM account');
-    if ((countRows[0]?.cnt ?? 0) === 0) {
-      for (const preset of PRESET_USERS) {
+    // Enforce FR-4.1: Make audit_logs strictly append-only at the PostgreSQL layer
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION prevent_audit_logs_mutation()
+      RETURNS TRIGGER AS $$
+      BEGIN
+        RAISE EXCEPTION 'FR-4.1 Violation: audit_logs bersifat immutable dan tidak dapat diubah atau dihapus.';
+      END;
+      $$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON audit_logs;
+      CREATE TRIGGER trg_audit_logs_immutable
+        BEFORE UPDATE OR DELETE ON audit_logs
+        FOR EACH ROW EXECUTE FUNCTION prevent_audit_logs_mutation();
+    `);
+
+    // Seed an initial Head Admin ONLY when database has no admin account AND INITIAL_ADMIN_PASSWORD env var is explicitly set
+    const { rows: adminCountRows } = await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM account WHERE role = 'admin'`
+    );
+    if ((adminCountRows[0]?.cnt ?? 0) === 0) {
+      const envAdminPass = String(process.env.INITIAL_ADMIN_PASSWORD || '').trim();
+      const envAdminUser = String(process.env.INITIAL_ADMIN_USERNAME || 'headadmin').trim();
+      if (envAdminPass.length >= 8 && envAdminUser.length >= 3) {
+        const nowIso = new Date().toISOString();
         await pool.query(
           `INSERT INTO account (id, username, name, email, password, role, account_type, mode, avatar, permissions, token_version, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $12)
-           ON CONFLICT (id) DO NOTHING`,
+           VALUES ($1, $2, $3, $4, $5, 'admin', 'admin', 'BOAS', '', $6::jsonb, 1, $7, $7)
+           ON CONFLICT (username) DO NOTHING`,
           [
-            preset.id,
-            preset.username,
-            preset.name,
-            preset.email || '',
-            preset.password || hashPassword(crypto.randomBytes(32).toString('hex')),
-            preset.role,
-            preset.account_type || 'admin',
-            preset.mode,
-            preset.avatar || '',
-            JSON.stringify(preset.permissions || {}),
-            preset.token_version || 1,
-            preset.created_at || new Date().toISOString(),
+            generateSecureId('usr'),
+            envAdminUser,
+            envAdminUser,
+            String(process.env.INITIAL_ADMIN_EMAIL || '').trim(),
+            hashPassword(envAdminPass),
+            JSON.stringify(ADMIN_DEFAULT_PERMISSIONS),
+            nowIso,
           ]
         );
+        console.log(`[DB] Seeded initial Head Admin account (${envAdminUser}) from environment variables.`);
+      } else {
+        console.log('[DB] No Head Admin account present. Complete First-Run Setup or Restore Backup in the UI.');
       }
-      console.log('[DB] Seeded initial system accounts into PostgreSQL.');
     }
 
     await this.ensureAccountCounselorLinks();
@@ -346,6 +299,103 @@ class DatabaseStore {
 
     this.initialized = true;
     console.log('[DB] Connected and initialized PostgreSQL persistence.');
+  }
+
+  public async getBootstrapStatus(): Promise<{
+    needsSetup: boolean;
+    hasAccounts: boolean;
+    hasAdmin: boolean;
+    envAdminConfigured: boolean;
+  }> {
+    const { rows } = await pool.query(
+      `SELECT COUNT(*)::int AS total_accounts,
+              COUNT(*) FILTER (WHERE role = 'admin')::int AS admin_accounts
+       FROM account`
+    );
+    const hasAccounts = (rows[0]?.total_accounts ?? 0) > 0;
+    const hasAdmin = (rows[0]?.admin_accounts ?? 0) > 0;
+    const envAdminPass = String(process.env.INITIAL_ADMIN_PASSWORD || '').trim();
+    return {
+      needsSetup: !hasAdmin,
+      hasAccounts,
+      hasAdmin,
+      envAdminConfigured: envAdminPass.length >= 8,
+    };
+  }
+
+  public async bootstrapInitialAdmin(input: {
+    username: string;
+    name: string;
+    email?: string;
+    password: string;
+  }): Promise<UserAccount> {
+    const username = String(input.username || '').trim();
+    const name = String(input.name || username).trim();
+    const email = String(input.email || '').trim();
+    const password = String(input.password || '').trim();
+
+    if (username.length < 3 || !/^[a-zA-Z0-9._-]+$/.test(username)) {
+      throw new Error('Username minimal 3 karakter dan hanya boleh huruf, angka, titik, garis bawah, atau tanda hubung.');
+    }
+    if (name.length < 2) {
+      throw new Error('Nama lengkap Head Admin minimal 2 karakter.');
+    }
+    if (password.length < 8) {
+      throw new Error('Password Head Admin awal minimal 8 karakter.');
+    }
+
+    const client = await pool.connect();
+    let createdRow: any;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(728194)');
+
+      const { rows: adminRows } = await client.query(
+        `SELECT COUNT(*)::int AS cnt FROM account WHERE role = 'admin'`
+      );
+      if ((adminRows[0]?.cnt ?? 0) > 0) {
+        throw new Error('Akun Head Admin sudah terdaftar. Setup awal hanya tersedia sebelum ada Head Admin.');
+      }
+
+      const { rows: dupRows } = await client.query(
+        `SELECT 1 FROM account WHERE LOWER(username) = LOWER($1) LIMIT 1`,
+        [username]
+      );
+      if ((dupRows.length ?? 0) > 0) {
+        throw new Error(`Username "${username}" sudah digunakan.`);
+      }
+
+      const nowIso = new Date().toISOString();
+      const id = generateSecureId('usr');
+      const hashed = hashPassword(password);
+      const { rows } = await client.query(
+        `INSERT INTO account (id, username, name, email, password, role, account_type, mode, avatar, permissions, token_version, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 'admin', 'admin', 'BOAS', '', $6::jsonb, 1, $7, $7)
+         RETURNING *`,
+        [id, username, name, email, hashed, JSON.stringify(ADMIN_DEFAULT_PERMISSIONS), nowIso]
+      );
+      createdRow = rows[0];
+
+      await this.recordAuditLog(
+        name,
+        'admin',
+        'CREATE',
+        'Audit Trail',
+        `Inisialisasi akun Head Admin pertama: ${username} (${name})`,
+        id,
+        '127.0.0.1',
+        client
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    await this.ensureAccountCounselorLinks();
+    return this.sanitizeUser(mapAccountRow(createdRow));
   }
 
   public async ensureAccountCounselorLinks(): Promise<void> {
@@ -699,13 +749,6 @@ class DatabaseStore {
       ]
     );
     return log;
-  }
-
-  public async deleteAuditLogsByIds(ids: string[]): Promise<number> {
-    const cleanIds = Array.from(new Set(ids.map((id) => String(id || '').trim()).filter(Boolean)));
-    if (cleanIds.length === 0) return 0;
-    const result = await pool.query(`DELETE FROM audit_logs WHERE id = ANY($1::text[])`, [cleanIds]);
-    return result.rowCount || 0;
   }
 
   // ===================== CLIENT EXTERNAL (PENJADWALAN & FORMULIR) =====================
@@ -1858,6 +1901,17 @@ class DatabaseStore {
     }));
   }
 
+  private resolveExternalBackupFilePath(filename: string): string | null {
+    const rawDir = String(process.env.BACKUP_EXTERNAL_DIR || '').trim();
+    if (!rawDir) return null;
+    const baseDir = path.resolve(rawDir);
+    const safeName = path.basename(String(filename || '')).replace(/[^a-zA-Z0-9._-]/g, '_');
+    if (!safeName) return null;
+    const target = path.resolve(baseDir, safeName);
+    if (!target.startsWith(baseDir + path.sep)) return null;
+    return target;
+  }
+
   public async getBackupById(
     id?: string,
     scopeFilter: 'ALL' | 'BOAS' | 'RUTH' = 'ALL'
@@ -1878,6 +1932,22 @@ class DatabaseStore {
     }
     const row = rows[0];
     if (!row) return null;
+
+    let pkg = row.package_data || null;
+    if (!pkg) {
+      const extPath = this.resolveExternalBackupFilePath(row.filename);
+      if (extPath) {
+        try {
+          const content = await fs.readFile(extPath, 'utf8');
+          const parsed = JSON.parse(content);
+          pkg = parsed?.packageData || parsed;
+        } catch {
+          pkg = null;
+        }
+      }
+    }
+    if (!pkg) return null;
+
     const rowScope = (row.scope === 'BOAS' || row.scope === 'RUTH' ? row.scope : 'ALL') as 'ALL' | 'BOAS' | 'RUTH';
     return {
       meta: {
@@ -1891,11 +1961,16 @@ class DatabaseStore {
         records_count: Number(row.records_count || 0),
         size_bytes: Number(row.size_bytes || 0),
       },
-      packageData: row.package_data,
+      packageData: pkg,
     };
   }
 
   public async createBackup(createdBy: string, passphrase?: string, scope: 'ALL' | 'BOAS' | 'RUTH' = 'ALL') {
+    const effectivePassphrase = String(passphrase || '').trim() || String(process.env.BACKUP_PASSPHRASE || '').trim();
+    if (effectivePassphrase.length < 8) {
+      throw new Error('Passphrase enkripsi backup wajib diisi minimal 8 karakter.');
+    }
+
     const includeBoas = scope === 'ALL' || scope === 'BOAS';
     const includeRuth = scope === 'ALL' || scope === 'RUTH';
 
@@ -1912,6 +1987,8 @@ class DatabaseStore {
       jadwalPengasuh,
       arsipRuth,
       allUsers,
+      auditLogsRows,
+      resetRequests,
     ] = await Promise.all([
       includeBoas ? this.getPenjadwalanKlien() : Promise.resolve([]),
       includeBoas ? this.getCalonKonselor() : Promise.resolve([]),
@@ -1924,7 +2001,11 @@ class DatabaseStore {
       includeRuth ? this.getDataBayi() : Promise.resolve([]),
       includeRuth ? this.getJadwalPengasuh() : Promise.resolve([]),
       includeRuth ? this.getArsip('RUTH') : Promise.resolve([]),
-      this.getSafeUsers(),
+      this.getUsers(),
+      scope === 'ALL'
+        ? pool.query('SELECT * FROM audit_logs ORDER BY timestamp ASC').then((r) => r.rows)
+        : Promise.resolve([]),
+      this.getPasswordResetRequests(),
     ]);
 
     const users =
@@ -1932,12 +2013,38 @@ class DatabaseStore {
         ? allUsers
         : allUsers.filter((u) => u.mode === scope);
 
+    const scopedResetRequests =
+      scope === 'ALL'
+        ? resetRequests
+        : resetRequests.filter((r) => r.mode === scope);
+
+    const auditLogs = auditLogsRows.map((r: any) => ({
+      id: r.id,
+      timestamp: r.timestamp instanceof Date ? r.timestamp.toISOString() : toStr(r.timestamp),
+      actor_name: r.actor_name,
+      actor_role: r.actor_role as UserRole,
+      action: r.action || r.action_type,
+      action_type: r.action_type,
+      entity: r.entity || r.entity_type,
+      entity_type: r.entity_type,
+      record_id: r.record_id || '',
+      entity_id: r.entity_id || '',
+      details: r.details,
+      integrity_hash: r.integrity_hash,
+      ip_address: r.ip_address || '127.0.0.1',
+    }));
+
     const fullSnapshot: Record<string, any> = {
       exportedAt: new Date().toISOString(),
-      version: '2.5.0-secure',
+      version: '3.0.0-external',
       scope,
       users,
+      passwordResetRequests: scopedResetRequests,
     };
+
+    if (scope === 'ALL') {
+      fullSnapshot.auditLogs = auditLogs;
+    }
 
     if (includeBoas) {
       fullSnapshot.penjadwalanKlien = penjadwalanKlien;
@@ -1956,8 +2063,11 @@ class DatabaseStore {
       fullSnapshot.arsipRuth = arsipRuth;
     }
 
-    const packageData = encryptDatabaseSnapshot(fullSnapshot, passphrase);
+    const packageData = encryptDatabaseSnapshot(fullSnapshot, effectivePassphrase);
     const totalRecords =
+      users.length +
+      auditLogs.length +
+      scopedResetRequests.length +
       penjadwalanKlien.length +
       calonKonselor.length +
       daftarKonselor.length +
@@ -1983,9 +2093,16 @@ class DatabaseStore {
       size_bytes: JSON.stringify(packageData).length,
     };
 
+    // Store encrypted backup externally (disk path if configured + client .json download), NOT inside the same PostgreSQL DB
+    const extPath = this.resolveExternalBackupFilePath(meta.filename);
+    if (extPath) {
+      await fs.mkdir(path.dirname(extPath), { recursive: true });
+      await fs.writeFile(extPath, JSON.stringify({ meta, packageData }, null, 2), { mode: 0o600 });
+    }
+
     await pool.query(
       `INSERT INTO database_backups (id, filename, timestamp, created_by, scope, encryption_algorithm, sha256_checksum, records_count, size_bytes, package_data)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULL)`,
       [
         meta.id,
         meta.filename,
@@ -1996,7 +2113,6 @@ class DatabaseStore {
         meta.sha256_checksum,
         meta.records_count,
         meta.size_bytes,
-        JSON.stringify(packageData),
       ]
     );
 
@@ -2012,16 +2128,12 @@ class DatabaseStore {
     let recordsCount = 0;
 
     if (typeof backupIdOrPackage === 'string') {
-      const { rows } = await pool.query('SELECT * FROM database_backups WHERE id = $1 LIMIT 1', [backupIdOrPackage]);
-      if (!rows[0] || !rows[0].package_data) {
-        throw new Error(`Backup dengan ID ${backupIdOrPackage} tidak ditemukan.`);
+      const found = await this.getBackupById(backupIdOrPackage, allowedScope);
+      if (!found || !found.packageData) {
+        throw new Error(`Backup dengan ID ${backupIdOrPackage} tidak ditemukan di penyimpanan eksternal. Unggah file cadangan .json secara langsung.`);
       }
-      const rowScope = rows[0].scope || 'ALL';
-      if (allowedScope !== 'ALL' && rowScope !== allowedScope) {
-        throw new Error(`Akses Ditolak: Akun Anda hanya diizinkan memulihkan cadangan database ${allowedScope}.`);
-      }
-      packageData = rows[0].package_data;
-      recordsCount = Number(rows[0].records_count || 0);
+      packageData = found.packageData;
+      recordsCount = Number(found.meta.records_count || 0);
     } else if (typeof backupIdOrPackage === 'object' && backupIdOrPackage !== null) {
       if (backupIdOrPackage.packageData) {
         packageData = backupIdOrPackage.packageData;
@@ -2090,31 +2202,36 @@ class DatabaseStore {
               continue;
             }
           }
-          const exists = await client.query(
-            'SELECT 1 FROM account WHERE id = $1 OR LOWER(username) = LOWER($2) LIMIT 1',
+
+          const hasValidHash =
+            typeof u.password === 'string' && (u.password.startsWith('scrypt:') || u.password.startsWith('enc:'));
+          const safePasswordHash = hasValidHash
+            ? u.password
+            : hashPassword(crypto.randomBytes(32).toString('hex'));
+
+          const existingRes = await client.query(
+            'SELECT id FROM account WHERE id = $1 OR LOWER(username) = LOWER($2) LIMIT 1',
             [u.id, u.username]
           );
-          if ((exists.rowCount ?? 0) === 0) {
-            const safePasswordHash =
-              typeof u.password === 'string' && (u.password.startsWith('scrypt:') || u.password.startsWith('enc:'))
-                ? u.password
-                : hashPassword(crypto.randomBytes(32).toString('hex'));
-            const safePermissions =
-              allowedScope === 'ALL'
-                ? u.permissions || {}
-                : {
-                    can_view_audit_trail: false,
-                    can_create_account: false,
-                    can_reset_password: false,
-                    can_manage_backup: false,
-                    can_delete_account: false,
-                  };
-            const safeRole =
-              allowedScope === 'ALL'
-                ? u.role || 'counselor'
-                : userMode === 'RUTH'
-                ? 'ruth_coordinator'
-                : 'counselor';
+
+          const safePermissions =
+            allowedScope === 'ALL'
+              ? u.permissions || {}
+              : {
+                  can_view_audit_trail: false,
+                  can_create_account: false,
+                  can_reset_password: false,
+                  can_manage_backup: false,
+                  can_delete_account: false,
+                };
+          const safeRole =
+            allowedScope === 'ALL'
+              ? u.role || 'counselor'
+              : userMode === 'RUTH'
+              ? 'ruth_coordinator'
+              : 'counselor';
+
+          if ((existingRes.rowCount ?? 0) === 0) {
             await client.query(
               `INSERT INTO account (id, username, name, email, password, role, account_type, mode, avatar, permissions, token_version, created_at, updated_at)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$12)`,
@@ -2131,6 +2248,23 @@ class DatabaseStore {
                 JSON.stringify(safePermissions),
                 u.token_version || 1,
                 u.created_at || new Date().toISOString(),
+              ]
+            );
+          } else if (allowedScope === 'ALL' && hasValidHash) {
+            await client.query(
+              `UPDATE account
+               SET name = $2, email = $3, password = $4, role = $5, account_type = $6, mode = $7, permissions = $8::jsonb, token_version = $9, updated_at = CURRENT_TIMESTAMP
+               WHERE id = $1`,
+              [
+                existingRes.rows[0].id,
+                u.name || u.username,
+                u.email || '',
+                safePasswordHash,
+                safeRole,
+                u.account_type || 'counselor',
+                userMode,
+                JSON.stringify(safePermissions),
+                u.token_version || 1,
               ]
             );
           }
@@ -2170,6 +2304,58 @@ class DatabaseStore {
         for (const a of decrypted.arsipRuth || []) if (a && typeof a.id === 'string') await this.insertArchive(a, client);
       }
 
+      // Restore audit logs append-only (preserving FR-4.1 immutability; only Head Admin full restore)
+      if (allowedScope === 'ALL' && Array.isArray(decrypted.auditLogs)) {
+        for (const log of decrypted.auditLogs) {
+          if (!log || typeof log.id !== 'string') continue;
+          await client.query(
+            `INSERT INTO audit_logs (id, timestamp, actor_name, actor_role, action, action_type, entity, entity_type, record_id, entity_id, details, integrity_hash, ip_address)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              log.id,
+              toTs(log.timestamp) || new Date().toISOString(),
+              toStr(log.actor_name, 'System'),
+              toStr(log.actor_role, 'admin'),
+              toStr(log.action || log.action_type),
+              toStr(log.action_type || log.action),
+              toStr(log.entity || log.entity_type),
+              toStr(log.entity_type || log.entity),
+              toStr(log.record_id),
+              toStr(log.entity_id || log.record_id),
+              toStr(log.details),
+              toStr(log.integrity_hash),
+              toStr(log.ip_address, '127.0.0.1'),
+            ]
+          );
+        }
+      }
+
+      if (Array.isArray(decrypted.passwordResetRequests)) {
+        for (const r of decrypted.passwordResetRequests) {
+          if (!r || typeof r.id !== 'string') continue;
+          if (allowedScope !== 'ALL' && r.mode !== allowedScope) continue;
+          const resolvedByFk = await validFk(client, 'account', r.resolved_by);
+          await client.query(
+            `INSERT INTO password_reset_requests (id, username, nama, email, mode, status, catatan, created_at, resolved_at, resolved_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              r.id,
+              toStr(r.username),
+              toStr(r.nama),
+              toStr(r.email),
+              toStr(r.mode, 'ALL'),
+              toStr(r.status, 'Menunggu Reset'),
+              toStr(r.catatan),
+              toTs(r.created_at) || new Date().toISOString(),
+              toTs(r.resolved_at),
+              resolvedByFk,
+            ]
+          );
+        }
+      }
+
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
@@ -2178,7 +2364,11 @@ class DatabaseStore {
       client.release();
     }
 
+    await this.ensureAccountCounselorLinks();
+
     const total =
+      (Array.isArray(decrypted.users) ? decrypted.users.length : 0) +
+      (allowedScope === 'ALL' && Array.isArray(decrypted.auditLogs) ? decrypted.auditLogs.length : 0) +
       (restoreBoas
         ? (decrypted.penjadwalanKlien?.length || 0) +
           (decrypted.calonKonselor?.length || 0) +
@@ -2199,8 +2389,269 @@ class DatabaseStore {
     };
   }
 
-  public async pullGoogleFormsResponses(): Promise<FormulirKlien[]> {
-    return [];
+  private extractGoogleResourceId(
+    rawInput: string,
+    sourceType: 'sheets' | 'forms'
+  ): string {
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) {
+      throw new Error('URL atau ID Google Sheets / Google Form wajib diisi.');
+    }
+    if (trimmed.includes('2PACX-')) {
+      throw new Error(
+        'Tautan publikasi web (/pub?output=csv) tidak lagi diizinkan demi privasi PII klien. Gunakan tautan edit privat Google Sheets atau Google Form bersama akun Google OAuth Anda.'
+      );
+    }
+    if (/^[a-zA-Z0-9_-]{10,120}$/.test(trimmed)) {
+      return trimmed;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('Format URL atau ID Google tidak valid.');
+    }
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'docs.google.com') {
+      throw new Error('URL harus berasal dari domain resmi docs.google.com.');
+    }
+    const pattern =
+      sourceType === 'sheets'
+        ? /\/spreadsheets\/d\/([a-zA-Z0-9_-]{10,120})/
+        : /\/forms\/d\/([a-zA-Z0-9_-]{10,120})/;
+    const match = parsed.pathname.match(pattern);
+    if (!match?.[1]) {
+      throw new Error(
+        sourceType === 'sheets'
+          ? 'ID Spreadsheet privat tidak ditemukan di URL Google Sheets tersebut.'
+          : 'ID Form privat tidak ditemukan di URL Google Forms tersebut.'
+      );
+    }
+    return match[1];
+  }
+
+  public async pullGoogleFormsResponses(options?: {
+    accessToken?: string;
+    sourceType?: 'sheets' | 'forms';
+    resourceIdOrUrl?: string;
+    sheetRange?: string;
+    targetMode?: 'klien' | 'calon_konselor';
+    actorId?: string;
+  }): Promise<{
+    records: (FormulirKlien | CalonKonselor)[];
+    skippedCount: number;
+    totalFetched: number;
+  }> {
+    const accessToken = String(options?.accessToken || '').trim();
+    const sourceType: 'sheets' | 'forms' = options?.sourceType === 'forms' ? 'forms' : 'sheets';
+    const targetMode: 'klien' | 'calon_konselor' = options?.targetMode === 'calon_konselor' ? 'calon_konselor' : 'klien';
+    const resourceInput =
+      String(options?.resourceIdOrUrl || '').trim() ||
+      (sourceType === 'sheets'
+        ? String(process.env.GOOGLE_SHEETS_ID || '').trim()
+        : String(process.env.GOOGLE_FORMS_ID || '').trim());
+
+    if (!accessToken) {
+      throw new Error('Token OAuth Google (read-only) diperlukan untuk menarik respon secara privat melalui server.');
+    }
+
+    const resourceId = this.extractGoogleResourceId(resourceInput, sourceType);
+    const authHeaders = {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json',
+    };
+
+    let origHeaders: string[] = [];
+    let dataRows: string[][] = [];
+
+    if (sourceType === 'sheets') {
+      let range = String(options?.sheetRange || '').trim();
+      if (range && !/^[A-Za-z0-9_ !\u00C0-\u024F:'-]{1,120}$/.test(range)) {
+        throw new Error('Nama sheet atau range A1 tidak valid.');
+      }
+
+      if (!range) {
+        const metaRes = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(resourceId)}?fields=sheets.properties.title`,
+          { headers: authHeaders }
+        );
+        if (!metaRes.ok) {
+          const errBody = await metaRes.json().catch(() => ({}));
+          throw new Error(
+            errBody?.error?.message || `Gagal mengakses metadata Google Sheets (HTTP ${metaRes.status}).`
+          );
+        }
+        const metaJson: any = await metaRes.json();
+        const firstTitle = metaJson?.sheets?.[0]?.properties?.title || 'Form Responses 1';
+        const safeTitle = `'${String(firstTitle).replace(/'/g, "''")}'!A1:ZZ5000`;
+        range = safeTitle;
+      } else if (!range.includes('!')) {
+        range = `'${range.replace(/'/g, "''")}'!A1:ZZ5000`;
+      }
+
+      const valuesRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(resourceId)}/values/${encodeURIComponent(range)}`,
+        { headers: authHeaders }
+      );
+      if (!valuesRes.ok) {
+        const errBody = await valuesRes.json().catch(() => ({}));
+        throw new Error(
+          errBody?.error?.message || `Gagal membaca isi Google Sheets privat (HTTP ${valuesRes.status}).`
+        );
+      }
+      const valuesJson: any = await valuesRes.json();
+      const rows2d: string[][] = Array.isArray(valuesJson?.values) ? valuesJson.values : [];
+      if (rows2d.length < 2) {
+        return { records: [], skippedCount: 0, totalFetched: 0 };
+      }
+      origHeaders = rows2d[0].map((h) => String(h ?? '').trim());
+      dataRows = rows2d.slice(1).map((r) => origHeaders.map((_, idx) => String(r[idx] ?? '').trim()));
+    } else {
+      const [formMetaRes, responsesRes] = await Promise.all([
+        fetch(`https://forms.googleapis.com/v1/forms/${encodeURIComponent(resourceId)}`, { headers: authHeaders }),
+        fetch(`https://forms.googleapis.com/v1/forms/${encodeURIComponent(resourceId)}/responses`, { headers: authHeaders }),
+      ]);
+
+      if (!formMetaRes.ok) {
+        const errBody = await formMetaRes.json().catch(() => ({}));
+        throw new Error(
+          errBody?.error?.message || `Gagal mengakses struktur Google Form privat (HTTP ${formMetaRes.status}).`
+        );
+      }
+      if (!responsesRes.ok) {
+        const errBody = await responsesRes.json().catch(() => ({}));
+        throw new Error(
+          errBody?.error?.message || `Gagal membaca respon Google Form privat (HTTP ${responsesRes.status}).`
+        );
+      }
+
+      const formMeta: any = await formMetaRes.json();
+      const responsesJson: any = await responsesRes.json();
+      const questionCols: { id: string; title: string }[] = [];
+      for (const item of formMeta?.items || []) {
+        const qId = item?.questionItem?.question?.questionId;
+        if (qId) {
+          questionCols.push({ id: qId, title: String(item.title || qId).trim() });
+        }
+        const groupQs = item?.questionGroupItem?.questions;
+        if (Array.isArray(groupQs)) {
+          for (const gq of groupQs) {
+            if (gq?.questionId) {
+              questionCols.push({
+                id: gq.questionId,
+                title: String(item.title || gq.questionId).trim(),
+              });
+            }
+          }
+        }
+      }
+
+      const rawResponses: any[] = Array.isArray(responsesJson?.responses) ? responsesJson.responses : [];
+      if (rawResponses.length === 0 || questionCols.length === 0) {
+        return { records: [], skippedCount: 0, totalFetched: rawResponses.length };
+      }
+
+      origHeaders = ['Timestamp', ...questionCols.map((q) => q.title)];
+      dataRows = rawResponses.map((resp) => {
+        const answersObj = resp?.answers || {};
+        const ts = String(resp?.lastSubmittedTime || resp?.createTime || '');
+        const cells = questionCols.map((q) => {
+          const textAnswers = answersObj[q.id]?.textAnswers?.answers;
+          if (!Array.isArray(textAnswers)) return '';
+          return textAnswers.map((a: any) => String(a?.value || '').trim()).filter(Boolean).join(', ');
+        });
+        return [ts, ...cells];
+      });
+    }
+
+    const mapping = detectKonselingColumnMapping(origHeaders);
+    const parsedRecords = buildRecordsFromMapping(
+      origHeaders,
+      dataRows,
+      mapping,
+      targetMode === 'calon_konselor'
+    );
+
+    if (parsedRecords.length === 0) {
+      return { records: [], skippedCount: 0, totalFetched: 0 };
+    }
+
+    const now = new Date().toISOString();
+    const normKey = (nama: string, noWa: string, email: string, ts: string) =>
+      `${nama.trim().toLowerCase()}|${noWa.replace(/\D/g, '')}|${email.trim().toLowerCase()}|${ts.slice(0, 16).toLowerCase()}`;
+
+    const savedRecords: (FormulirKlien | CalonKonselor)[] = [];
+    let skippedCount = 0;
+
+    if (targetMode === 'calon_konselor') {
+      const existingList = await this.getCalonKonselor();
+      const existingKeys = new Set(
+        existingList.map((e) =>
+          `${(e.nama || '').trim().toLowerCase()}|${(e.no_wa || '').replace(/\D/g, '')}|${(e.email || '').trim().toLowerCase()}`
+        )
+      );
+
+      for (const parsed of parsedRecords) {
+        const mapped = mapParsedRecordToCalonKonselor(parsed);
+        const key = `${mapped.nama.trim().toLowerCase()}|${mapped.no_wa.replace(/\D/g, '')}|${mapped.email.trim().toLowerCase()}`;
+        if (existingKeys.has(key)) {
+          skippedCount++;
+          continue;
+        }
+        existingKeys.add(key);
+        const itemWithoutHash = {
+          ...mapped,
+          id: generateSecureId('clk'),
+          edited_by: options?.actorId || 'System',
+          edited_at: now,
+          created_at: now,
+          updated_at: now,
+        };
+        const item: CalonKonselor = {
+          ...itemWithoutHash,
+          data_hash: computeRecordHash(itemWithoutHash as any),
+        };
+        await this.saveCalonKonselor(item);
+        savedRecords.push(item);
+      }
+    } else {
+      const existingList = await this.getFormulirKlien();
+      const existingKeys = new Set(
+        existingList.map((e) =>
+          normKey(e.nama_lengkap || '', e.no_wa || '', e.email || '', e.timestamp || e.input_timestamp || '')
+        )
+      );
+
+      for (const parsed of parsedRecords) {
+        const mapped = mapParsedRecordToFormulirKlien(parsed);
+        const key = normKey(mapped.nama_lengkap, mapped.no_wa, mapped.email, mapped.timestamp || '');
+        if (existingKeys.has(key)) {
+          skippedCount++;
+          continue;
+        }
+        existingKeys.add(key);
+        const itemWithoutHash = {
+          ...mapped,
+          id: generateSecureId('dft'),
+          input_timestamp: mapped.timestamp || now,
+          edited_by: options?.actorId || 'System',
+          edited_at: now,
+          created_at: now,
+          updated_at: now,
+        };
+        const item: FormulirKlien = {
+          ...itemWithoutHash,
+          data_hash: computeRecordHash(itemWithoutHash as any),
+        };
+        await this.saveFormulirKlien(item);
+        savedRecords.push(item);
+      }
+    }
+
+    return {
+      records: savedRecords,
+      skippedCount,
+      totalFetched: parsedRecords.length,
+    };
   }
 }
 

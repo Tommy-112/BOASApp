@@ -1,18 +1,19 @@
 import crypto from 'node:crypto';
 
-// Cryptographic secret initialization: If in production without explicit env variables,
-// generate runtime random secrets to prevent token forgery using publicly known defaults.
+// Cryptographic secret initialization: Never fall back to public literal strings.
+// If explicit env variables are unset, generate per-process cryptographically random secrets.
 const normalizeSecret = (val?: string): string => (val ? val.replace(/\s+/g, '') : '');
-const isProd = process.env.NODE_ENV === 'production';
-const SYSTEM_SALT = normalizeSecret(process.env.SYSTEM_SALT) || normalizeSecret(process.env.SECURITY_SALT) || (isProd ? crypto.randomBytes(32).toString('hex') : 'boas-ruth-secure-salt-2026');
-const BACKUP_PASSPHRASE = normalizeSecret(process.env.BACKUP_PASSPHRASE) || (isProd ? crypto.randomBytes(32).toString('hex') : 'boas-ruth-backup-key');
-const JWT_SECRET = normalizeSecret(process.env.JWT_SECRET) || normalizeSecret(process.env.AUTH_SECRET) || (isProd ? crypto.randomBytes(32).toString('hex') : SYSTEM_SALT);
+const hasEnvSalt = Boolean(normalizeSecret(process.env.SYSTEM_SALT) || normalizeSecret(process.env.SECURITY_SALT));
+const hasEnvJwt = Boolean(normalizeSecret(process.env.JWT_SECRET) || normalizeSecret(process.env.AUTH_SECRET));
+const SYSTEM_SALT = normalizeSecret(process.env.SYSTEM_SALT) || normalizeSecret(process.env.SECURITY_SALT) || crypto.randomBytes(32).toString('hex');
+const ENV_BACKUP_PASSPHRASE = normalizeSecret(process.env.BACKUP_PASSPHRASE);
+const JWT_SECRET = normalizeSecret(process.env.JWT_SECRET) || normalizeSecret(process.env.AUTH_SECRET) || crypto.randomBytes(32).toString('hex');
 
 // 32-byte key derived deterministically from SYSTEM_SALT for legacy AES-256-GCM decryption
 const PWD_CIPHER_KEY = crypto.scryptSync(SYSTEM_SALT, 'boas-pwd-salt-v1', 32);
 
-if (isProd && (!normalizeSecret(process.env.JWT_SECRET) || !normalizeSecret(process.env.SYSTEM_SALT) || !normalizeSecret(process.env.BACKUP_PASSPHRASE))) {
-  console.warn('[SECURITY] Running in production with randomized runtime secrets. Set SYSTEM_SALT, JWT_SECRET, and BACKUP_PASSPHRASE env vars.');
+if (!hasEnvSalt || !hasEnvJwt) {
+  console.warn('[SECURITY] SYSTEM_SALT or JWT_SECRET is not set in environment variables. Using ephemeral random secrets for this process; configure persistent secrets in production.');
 }
 
 /**
@@ -202,12 +203,16 @@ export function verifyRecordHash(data: Record<string, unknown>): boolean {
 /**
  * Encrypts a database snapshot using AES-256-GCM + WebCrypto-compatible PBKDF2-SHA256
  */
-export function encryptDatabaseSnapshot(payload: object, passphrase = BACKUP_PASSPHRASE) {
+export function encryptDatabaseSnapshot(payload: object, passphrase?: string) {
+  const effectivePassphrase = String(passphrase || '').trim() || ENV_BACKUP_PASSPHRASE;
+  if (!effectivePassphrase) {
+    throw new Error('Passphrase enkripsi backup wajib diisi.');
+  }
   const serialized = JSON.stringify(payload);
   const iv = crypto.randomBytes(12);
   const salt = crypto.randomBytes(16);
   const iterations = 100000;
-  const key = crypto.pbkdf2Sync(passphrase, salt, iterations, 32, 'sha256');
+  const key = crypto.pbkdf2Sync(effectivePassphrase, salt, iterations, 32, 'sha256');
 
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   let encrypted = cipher.update(serialized, 'utf8', 'hex');
@@ -242,8 +247,12 @@ export function decryptDatabaseSnapshot(
     authTag: string;
     encryptedData: string;
   },
-  passphrase = BACKUP_PASSPHRASE
+  passphrase?: string
 ) {
+  const effectivePassphrase = String(passphrase || '').trim() || ENV_BACKUP_PASSPHRASE;
+  if (!effectivePassphrase) {
+    throw new Error('Passphrase dekripsi backup wajib diisi.');
+  }
   if (
     !backupPackage ||
     typeof backupPackage.iv !== 'string' ||
@@ -259,13 +268,13 @@ export function decryptDatabaseSnapshot(
   const key =
     backupPackage.kdf === 'pbkdf2-sha256' && typeof backupPackage.salt === 'string' && backupPackage.salt
       ? crypto.pbkdf2Sync(
-          passphrase,
+          effectivePassphrase,
           Buffer.from(backupPackage.salt, 'hex'),
           Math.min(Math.max(Number(backupPackage.iterations) || 100000, 10000), 1000000),
           32,
           'sha256'
         )
-      : crypto.scryptSync(passphrase, SYSTEM_SALT, 32);
+      : crypto.scryptSync(effectivePassphrase, SYSTEM_SALT, 32);
 
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(authTag);

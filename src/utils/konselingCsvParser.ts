@@ -275,7 +275,7 @@ export const parseRawCsvTable = (
   const cleanedText = csvText.replace(/^\uFEFF/, '');
   if (/^\s*<!doctype\s+html/i.test(cleanedText) || /^\s*<html/i.test(cleanedText)) {
     throw new Error(
-      'Tautan mengembalikan halaman HTML, bukan file CSV. Pastikan Google Sheets dipublikasikan dengan format CSV (/pub?output=csv).'
+      'File yang dibaca berisi halaman HTML, bukan data CSV yang valid. Pastikan Anda mengunggah file ekspor .csv asli.'
     );
   }
 

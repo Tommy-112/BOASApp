@@ -80,8 +80,7 @@ export const HamburgerMenuDrawer: React.FC<HamburgerMenuDrawerProps> = ({
   const isSuperAdmin = currentUser.role === 'admin';
   const isCounselorUser =
     currentUser.role === 'boas_counselor' ||
-    currentUser.role === 'counselor' ||
-    currentUser.username.toLowerCase() === 'kakeriska';
+    currentUser.role === 'counselor';
   const isCounselorBoas = currentUser.role === 'counselor_boas';
   const isCounselorRuth = currentUser.role === 'counselor_ruth';
 

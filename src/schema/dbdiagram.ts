@@ -627,6 +627,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs (timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor_name);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs (action_type);
+-- FR-4.1: audit_logs UPDATE and DELETE mutations are blocked at database level via trg_audit_logs_immutable trigger.
 
 CREATE TABLE IF NOT EXISTS password_reset_requests (
   id VARCHAR(100) PRIMARY KEY,

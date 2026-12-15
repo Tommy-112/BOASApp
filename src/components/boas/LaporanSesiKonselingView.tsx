@@ -104,8 +104,7 @@ export const LaporanSesiKonselingView: React.FC<LaporanSesiKonselingViewProps> =
   // Check if current user is a restricted clinical counselor (role: 'boas_counselor')
   const isRestrictedCounselor =
     currentUser?.role === 'boas_counselor' ||
-    (currentUser?.role === 'counselor' && currentUser?.account_type !== 'admin') ||
-    currentUser?.username?.toLowerCase() === 'kakeriska';
+    (currentUser?.role === 'counselor' && currentUser?.account_type !== 'admin');
   const counselorName = (currentUser?.name || '').trim().toLowerCase();
   const counselorUsername = (currentUser?.username || '').trim().toLowerCase();
 

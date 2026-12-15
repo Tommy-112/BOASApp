@@ -46,7 +46,9 @@ import {
   EyeOff,
   X,
   KeyRound,
-  Send
+  Send,
+  UserPlus,
+  Upload
 } from 'lucide-react';
 
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
@@ -61,6 +63,26 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
   const [sessionTimeoutNotice, setSessionTimeoutNotice] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [bootstrapStatus, setBootstrapStatus] = useState<{
+    needsSetup: boolean;
+    hasAccounts: boolean;
+    hasAdmin: boolean;
+  } | null>(null);
+  const [authScreenMode, setAuthScreenMode] = useState<'login' | 'setup-admin' | 'bootstrap-restore'>('login');
+  const [setupName, setSetupName] = useState('');
+  const [setupUsername, setSetupUsername] = useState('');
+  const [setupEmail, setSetupEmail] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [showSetupPassword, setShowSetupPassword] = useState(false);
+  const [setupError, setSetupError] = useState('');
+  const [isSubmittingSetup, setIsSubmittingSetup] = useState(false);
+  const [bootstrapBackupJson, setBootstrapBackupJson] = useState<any>(null);
+  const [bootstrapBackupFilename, setBootstrapBackupFilename] = useState('');
+  const [bootstrapBackupPassphrase, setBootstrapBackupPassphrase] = useState('');
+  const [showBootstrapPassphrase, setShowBootstrapPassphrase] = useState(false);
+  const [bootstrapRestoreError, setBootstrapRestoreError] = useState('');
+  const [bootstrapRestoreSuccess, setBootstrapRestoreSuccess] = useState('');
+  const [isBootstrappingRestore, setIsBootstrappingRestore] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
   const lastPingRef = useRef<number>(Date.now());
   const isLoggingOutRef = useRef<boolean>(false);
@@ -181,8 +203,7 @@ export default function App() {
   const isBoasCounselorUser = (user: UserAccount) =>
     user.role === 'boas_counselor' ||
     user.role === 'counselor' ||
-    user.account_type === 'counselor' ||
-    user.username.toLowerCase() === 'kakeriska';
+    user.account_type === 'counselor';
 
   // Enforce role boundary on currentUser change
   useEffect(() => {
@@ -490,6 +511,35 @@ export default function App() {
     }
   }, [authFetch, currentUser.role, currentUser.account_type, currentUser.username]);
 
+  const fetchBootstrapStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/bootstrap-status');
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const status = {
+          needsSetup: Boolean(data.needsSetup),
+          hasAccounts: Boolean(data.hasAccounts),
+          hasAdmin: Boolean(data.hasAdmin),
+        };
+        setBootstrapStatus(status);
+        setAuthScreenMode((prev) => {
+          if (status.needsSetup) {
+            return prev === 'login' ? 'setup-admin' : prev;
+          }
+          return 'login';
+        });
+      }
+    } catch {
+      // Keep default login screen on transient network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      fetchBootstrapStatus();
+    }
+  }, [isAuthenticated, fetchBootstrapStatus]);
+
   useEffect(() => {
     if (isAuthenticated) {
       loadData();
@@ -542,6 +592,124 @@ export default function App() {
       setLoginError('Gagal menghubungi server. Silakan coba lagi.');
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleBootstrapAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSetupError('');
+    if (setupPassword.length < 8) {
+      setSetupError('Password Head Admin minimal 8 karakter.');
+      return;
+    }
+    setIsSubmittingSetup(true);
+    try {
+      const res = await fetch('/api/auth/bootstrap-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: setupName.trim(),
+          username: setupUsername.trim(),
+          email: setupEmail.trim(),
+          password: setupPassword,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.user) {
+        if (data.token) {
+          setAuthToken(data.token);
+        }
+        const createdAdmin: UserAccount = {
+          ...data.user,
+          avatar: '',
+        };
+        setCurrentUser(createdAdmin);
+        setAppMode(createdAdmin.mode || 'BOAS');
+        setActiveTab('dashboard');
+        isLoggingOutRef.current = false;
+        const now = Date.now();
+        lastActivityRef.current = now;
+        lastPingRef.current = now;
+        setSessionTimeoutNotice('');
+        setSetupName('');
+        setSetupUsername('');
+        setSetupEmail('');
+        setSetupPassword('');
+        setBootstrapStatus({ needsSetup: false, hasAccounts: true, hasAdmin: true });
+        setAuthScreenMode('login');
+        setIsAuthenticated(true);
+        showToast('Akun Head Admin pertama berhasil dibuat!');
+      } else {
+        setSetupError(data.error || 'Gagal membuat akun Head Admin awal.');
+      }
+    } catch {
+      setSetupError('Gagal menghubungi server. Silakan coba lagi.');
+    } finally {
+      setIsSubmittingSetup(false);
+    }
+  };
+
+  const handleBootstrapRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setBootstrapRestoreError('');
+    setBootstrapRestoreSuccess('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('Struktur JSON tidak valid.');
+        }
+        setBootstrapBackupJson(parsed);
+        setBootstrapBackupFilename(file.name);
+      } catch {
+        setBootstrapBackupJson(null);
+        setBootstrapBackupFilename('');
+        setBootstrapRestoreError('File backup tidak valid. Pastikan file merupakan snapshot .json yang diekspor sistem.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleBootstrapRestoreSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBootstrapRestoreError('');
+    setBootstrapRestoreSuccess('');
+    if (!bootstrapBackupJson) {
+      setBootstrapRestoreError('Unggah file backup .json terlebih dahulu.');
+      return;
+    }
+    if (!bootstrapBackupPassphrase.trim()) {
+      setBootstrapRestoreError('Passphrase dekripsi wajib diisi.');
+      return;
+    }
+    setIsBootstrappingRestore(true);
+    try {
+      const res = await fetch('/api/auth/bootstrap-restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          encryptedData: bootstrapBackupJson,
+          passphrase: bootstrapBackupPassphrase,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal memulihkan database dari backup.');
+      }
+      setBootstrapBackupJson(null);
+      setBootstrapBackupFilename('');
+      setBootstrapBackupPassphrase('');
+      setBootstrapRestoreSuccess(
+        data.message || 'Database & akun berhasil dipulihkan. Silakan login menggunakan akun yang dipulihkan.'
+      );
+      await fetchBootstrapStatus();
+      setAuthScreenMode('login');
+    } catch (err: any) {
+      setBootstrapRestoreError(err?.message || 'Gagal memulihkan database dari backup.');
+    } finally {
+      setIsBootstrappingRestore(false);
     }
   };
 
@@ -1040,23 +1208,8 @@ export default function App() {
   };
 
   const handleSyncGForm = async (): Promise<{ success: boolean; pulledCount: number }> => {
-    try {
-      const res = await authFetch('/api/boas/formulir-klien/sync-gform', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actor: currentUser }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast(`Sinkronisasi GForm berhasil: ${data.pulledCount} respon ditarik.`);
-        await loadData();
-        return { success: true, pulledCount: data.pulledCount || 0 };
-      }
-      return { success: false, pulledCount: 0 };
-    } catch (err) {
-      showToast('Sinkronisasi GForm gagal', 'error');
-      return { success: false, pulledCount: 0 };
-    }
+    await loadData();
+    return { success: true, pulledCount: 0 };
   };
 
   // --- RUTH API Operations ---
@@ -1369,22 +1522,6 @@ export default function App() {
     await loadData();
   };
 
-  const handleBulkDeleteAuditLogs = async (ids: string[]) => {
-    const res = await authFetch('/api/security/audit-logs/bulk-delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      const msg = data.error || data.message || 'Gagal menghapus log audit terpilih';
-      showToast(msg, 'error');
-      throw new Error(msg);
-    }
-    showToast(`${data.deletedCount ?? ids.length} entri audit log telah dihapus permanen.`);
-    await loadData();
-  };
-
   // --- Security API Operations (Admin Only) ---
   const handleCreateBackup = async (passphrase: string, scope?: 'ALL' | 'BOAS' | 'RUTH') => {
     const res = await authFetch('/api/security/backup', {
@@ -1452,99 +1589,327 @@ export default function App() {
           </div>
         </div>
 
-        {/* Center: Login Card */}
+        {/* Center: Login / First-Run Bootstrap Card */}
         <div className="w-full flex justify-center my-auto py-6 z-10">
-          <form
-            onSubmit={handleLogin}
-            className="bg-white/95 backdrop-blur-xs border border-gray-300 rounded-xl p-6 w-full max-w-xs space-y-4 shadow-lg"
-          >
-            <h1 className="text-lg font-bold text-gray-900 text-center">Login</h1>
-
-            {sessionTimeoutNotice && (
-              <div
-                id="session-timeout-notice"
-                className="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-2.5 flex items-start gap-2"
-              >
-                <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <span>{sessionTimeoutNotice}</span>
+          {bootstrapStatus?.needsSetup && authScreenMode !== 'login' ? (
+            <div className="bg-white/95 backdrop-blur-xs border border-gray-300 rounded-xl p-6 w-full max-w-sm space-y-4 shadow-lg">
+              <div className="text-center space-y-1">
+                <h1 className="text-lg font-bold text-gray-900">
+                  {authScreenMode === 'setup-admin' ? 'Inisialisasi Head Admin' : 'Pemulihan Database Awal'}
+                </h1>
+                <p className="text-[11px] text-gray-600">
+                  {bootstrapStatus.hasAccounts
+                    ? 'Belum ada akun Head Admin aktif. Buat Head Admin awal untuk mengelola sistem.'
+                    : 'Database masih kosong. Buat Head Admin pertama atau pulihkan dari file backup .json.'}
+                </p>
               </div>
-            )}
 
-            {loginError && (
-              <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2 text-center">
-                {loginError}
-              </div>
-            )}
+              {!bootstrapStatus.hasAccounts && (
+                <div className="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthScreenMode('setup-admin');
+                      setBootstrapRestoreError('');
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                      authScreenMode === 'setup-admin'
+                        ? 'bg-white text-[#3E0F8D] shadow-2xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Head Admin</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthScreenMode('bootstrap-restore');
+                      setSetupError('');
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                      authScreenMode === 'bootstrap-restore'
+                        ? 'bg-white text-[#3E0F8D] shadow-2xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Pulihkan Backup</span>
+                  </button>
+                </div>
+              )}
 
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">
-                Username
-              </label>
-              <input
-                id="login-username-input"
-                type="text"
-                required
-                autoFocus
-                value={loginUsername}
-                onChange={(e) => setLoginUsername(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="login-password-input"
-                  type={showLoginPassword ? 'text' : 'password'}
-                  required
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  className="w-full pl-3 pr-9 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
-                />
-                <button
-                  id="toggle-login-password-btn"
-                  type="button"
-                  onClick={() => setShowLoginPassword((prev) => !prev)}
-                  className="absolute inset-y-0 right-0 px-2.5 flex items-center text-gray-500 hover:text-gray-700 cursor-pointer"
-                  aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
-                  title={showLoginPassword ? 'Sembunyikan password' : 'Lihat password'}
-                >
-                  {showLoginPassword ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
+              {authScreenMode === 'setup-admin' ? (
+                <form onSubmit={handleBootstrapAdmin} className="space-y-3">
+                  {setupError && (
+                    <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2 text-center">
+                      {setupError}
+                    </div>
                   )}
-                </button>
-              </div>
-              <div className="flex justify-end mt-1.5">
-                <button
-                  type="button"
-                  id="btn-forgot-password-link"
-                  onClick={() => {
-                    setForgotUsernameInput(loginUsername || '');
-                    setForgotPasswordSuccessMessage(null);
-                    setForgotRecipients([]);
-                    setIsForgotPasswordModalOpen(true);
-                  }}
-                  className="text-xs text-[#3E0F8D] hover:underline font-medium cursor-pointer"
-                >
-                  Forgot password?
-                </button>
-              </div>
-            </div>
 
-            <button
-              id="login-submit-btn"
-              type="submit"
-              disabled={isLoggingIn}
-              className="w-full py-2 px-4 bg-[#3E0F8D] hover:bg-[#28095E] text-white text-sm font-semibold rounded cursor-pointer disabled:opacity-50"
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Nama Lengkap *
+                    </label>
+                    <input
+                      id="setup-admin-name"
+                      type="text"
+                      required
+                      value={setupName}
+                      onChange={(e) => setSetupName(e.target.value)}
+                      placeholder="Contoh: Administrator Utama"
+                      className="w-full px-3 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Username *
+                    </label>
+                    <input
+                      id="setup-admin-username"
+                      type="text"
+                      required
+                      value={setupUsername}
+                      onChange={(e) => setSetupUsername(e.target.value)}
+                      placeholder="Contoh: headadmin"
+                      className="w-full px-3 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Email (Opsional)
+                    </label>
+                    <input
+                      id="setup-admin-email"
+                      type="email"
+                      value={setupEmail}
+                      onChange={(e) => setSetupEmail(e.target.value)}
+                      placeholder="admin@yayasan.org"
+                      className="w-full px-3 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Password Awal (min. 8 karakter) *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="setup-admin-password"
+                        type={showSetupPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={setupPassword}
+                        onChange={(e) => setSetupPassword(e.target.value)}
+                        className="w-full pl-3 pr-9 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSetupPassword((prev) => !prev)}
+                        className="absolute inset-y-0 right-0 px-2.5 flex items-center text-gray-500 hover:text-gray-700 cursor-pointer"
+                        aria-label={showSetupPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showSetupPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    id="setup-admin-submit-btn"
+                    type="submit"
+                    disabled={isSubmittingSetup}
+                    className="w-full py-2 px-4 bg-[#3E0F8D] hover:bg-[#28095E] text-white text-sm font-semibold rounded cursor-pointer disabled:opacity-50"
+                  >
+                    {isSubmittingSetup ? 'Membuat Akun...' : 'Buat Head Admin Pertama'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleBootstrapRestoreSubmit} className="space-y-3">
+                  {bootstrapRestoreError && (
+                    <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2 text-center">
+                      {bootstrapRestoreError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      File Backup Terenkripsi (.json) *
+                    </label>
+                    <input
+                      id="bootstrap-restore-file"
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleBootstrapRestoreFile}
+                      className="w-full text-xs text-gray-700 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-purple-50 file:text-[#3E0F8D] hover:file:bg-purple-100 cursor-pointer"
+                    />
+                    {bootstrapBackupFilename && (
+                      <p className="text-[11px] text-emerald-700 font-medium mt-1">
+                        File siap: {bootstrapBackupFilename}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Passphrase Dekripsi Backup *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="bootstrap-restore-passphrase"
+                        type={showBootstrapPassphrase ? 'text' : 'password'}
+                        required
+                        value={bootstrapBackupPassphrase}
+                        onChange={(e) => setBootstrapBackupPassphrase(e.target.value)}
+                        className="w-full pl-3 pr-9 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowBootstrapPassphrase((prev) => !prev)}
+                        className="absolute inset-y-0 right-0 px-2.5 flex items-center text-gray-500 hover:text-gray-700 cursor-pointer"
+                        aria-label={showBootstrapPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                      >
+                        {showBootstrapPassphrase ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    id="bootstrap-restore-submit-btn"
+                    type="submit"
+                    disabled={isBootstrappingRestore || !bootstrapBackupJson}
+                    className="w-full py-2 px-4 bg-[#3E0F8D] hover:bg-[#28095E] text-white text-sm font-semibold rounded cursor-pointer disabled:opacity-50"
+                  >
+                    {isBootstrappingRestore ? 'Memulihkan Database...' : 'Pulihkan Database & Akun'}
+                  </button>
+                </form>
+              )}
+
+              {bootstrapStatus.hasAccounts && (
+                <div className="text-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setAuthScreenMode('login')}
+                    className="text-xs text-[#3E0F8D] hover:underline font-medium cursor-pointer"
+                  >
+                    Sudah punya akun? Kembali ke Login
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <form
+              onSubmit={handleLogin}
+              className="bg-white/95 backdrop-blur-xs border border-gray-300 rounded-xl p-6 w-full max-w-xs space-y-4 shadow-lg"
             >
-              {isLoggingIn ? 'Loading...' : 'Login'}
-            </button>
-          </form>
+              <h1 className="text-lg font-bold text-gray-900 text-center">Login</h1>
+
+              {bootstrapRestoreSuccess && (
+                <div className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg p-2.5 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>{bootstrapRestoreSuccess}</span>
+                </div>
+              )}
+
+              {sessionTimeoutNotice && (
+                <div
+                  id="session-timeout-notice"
+                  className="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-2.5 flex items-start gap-2"
+                >
+                  <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>{sessionTimeoutNotice}</span>
+                </div>
+              )}
+
+              {loginError && (
+                <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2 text-center">
+                  {loginError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Username
+                </label>
+                <input
+                  id="login-username-input"
+                  type="text"
+                  required
+                  autoFocus
+                  value={loginUsername}
+                  onChange={(e) => setLoginUsername(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="login-password-input"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    className="w-full pl-3 pr-9 py-2 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:border-gray-500"
+                  />
+                  <button
+                    id="toggle-login-password-btn"
+                    type="button"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    className="absolute inset-y-0 right-0 px-2.5 flex items-center text-gray-500 hover:text-gray-700 cursor-pointer"
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    title={showLoginPassword ? 'Sembunyikan password' : 'Lihat password'}
+                  >
+                    {showLoginPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                <div className="flex justify-end mt-1.5">
+                  <button
+                    type="button"
+                    id="btn-forgot-password-link"
+                    onClick={() => {
+                      setForgotUsernameInput(loginUsername || '');
+                      setForgotPasswordSuccessMessage(null);
+                      setForgotRecipients([]);
+                      setIsForgotPasswordModalOpen(true);
+                    }}
+                    className="text-xs text-[#3E0F8D] hover:underline font-medium cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              </div>
+
+              <button
+                id="login-submit-btn"
+                type="submit"
+                disabled={isLoggingIn}
+                className="w-full py-2 px-4 bg-[#3E0F8D] hover:bg-[#28095E] text-white text-sm font-semibold rounded cursor-pointer disabled:opacity-50"
+              >
+                {isLoggingIn ? 'Loading...' : 'Login'}
+              </button>
+
+              {bootstrapStatus?.needsSetup && (
+                <div className="text-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setAuthScreenMode('setup-admin')}
+                    className="text-xs text-[#3E0F8D] hover:underline font-medium cursor-pointer"
+                  >
+                    Inisialisasi Head Admin / Pulihkan Backup
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
         </div>
 
         {/* Forgot Password Modal */}
@@ -1826,6 +2191,7 @@ export default function App() {
                 }
                 isHeadAdmin={currentUser.role === 'admin'}
                 onCreateLinkedAccount={handleCreateLinkedAccount}
+                onRefreshData={loadData}
               />
             )}
 
@@ -1953,7 +2319,6 @@ export default function App() {
                 currentUser={currentUser}
                 appMode={appMode}
                 showToast={showToast}
-                onBulkDelete={handleBulkDeleteAuditLogs}
               />
             )}
             </div>

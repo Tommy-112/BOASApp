@@ -20,6 +20,13 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { FormulirKlien, CalonKonselor } from '../../types';
+import { authFetch } from '../../utils/authFetch';
+import {
+  signInWithGoogleFormsAndSheets,
+  getGoogleFormsAccessToken,
+  getCurrentGoogleFormsUser,
+  signOutGoogleFormsAndSheets,
+} from '../../services/googleCalendarService';
 import {
   GFormFieldKey,
   ParsedGFormRecord,
@@ -37,6 +44,7 @@ interface GoogleFormIntegrationModalProps {
   mode?: 'klien' | 'calon_konselor';
   onImportToDatabase?: (records: Omit<FormulirKlien, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[]) => Promise<void>;
   onImportCalonToDatabase?: (records: Omit<CalonKonselor, 'id' | 'data_hash' | 'created_at' | 'updated_at'>[]) => Promise<void>;
+  onSyncComplete?: () => Promise<void>;
   onScheduleClient?: (record: any) => void;
 }
 
@@ -46,18 +54,50 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
   mode = 'klien',
   onImportToDatabase,
   onImportCalonToDatabase,
+  onSyncComplete,
   onScheduleClient,
 }) => {
   const isCalonMode = mode === 'calon_konselor';
-  const storageUrlKey = isCalonMode ? 'boas_calon_konselor_gform_csv_url' : 'boas_gform_csv_url';
+  const legacyStorageUrlKey = isCalonMode ? 'boas_calon_konselor_gform_csv_url' : 'boas_gform_csv_url';
+  const privateSourceKey = isCalonMode ? 'boas_calon_konselor_private_source' : 'boas_gform_private_source';
   const [activeTab, setActiveTab] = useState<'upload' | 'settings'>('upload');
 
-  // Modul 1: Settings & Live URL State
-  const [liveUrl, setLiveUrl] = useState<string>(() => {
-    return localStorage.getItem(storageUrlKey) || '';
+  // Modul 1: Authenticated Private Google Forms/Sheets Server Sync State
+  const [sourceType, setSourceType] = useState<'sheets' | 'forms'>('sheets');
+  const [resourceInput, setResourceInput] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(privateSourceKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return typeof parsed?.resourceIdOrUrl === 'string' ? parsed.resourceIdOrUrl : '';
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+    return '';
   });
+  const [sheetRange, setSheetRange] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(privateSourceKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return typeof parsed?.sheetRange === 'string' ? parsed.sheetRange : '';
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+    return '';
+  });
+  const [googleUserEmail, setGoogleUserEmail] = useState<string | null>(
+    () => getCurrentGoogleFormsUser()?.email || null
+  );
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [isFetchingLive, setIsFetchingLive] = useState(false);
   const [liveUrlError, setLiveUrlError] = useState<string | null>(null);
+
+  useEffect(() => {
+    localStorage.removeItem(legacyStorageUrlKey);
+  }, [legacyStorageUrlKey]);
 
   // Modul 2: File Upload State
   const [fileName, setFileName] = useState<string | null>(null);
@@ -140,49 +180,97 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
     reader.readAsText(file);
   };
 
-  // Modul 1: Fetch live from published CSV URL (supports normalizing pubhtml/edit Google Sheets URLs)
-  const normalizeGoogleSheetCsvUrl = (rawUrl: string): string => {
-    const trimmed = rawUrl.trim();
-    if (/docs\.google\.com\/spreadsheets/i.test(trimmed)) {
-      if (/\/pubhtml/i.test(trimmed)) {
-        return trimmed.replace(/\/pubhtml(\?.*)?$/i, (_, qs) => {
-          if (!qs) return '/pub?output=csv';
-          return qs.includes('output=') ? `/pub${qs.replace(/output=[^&]+/i, 'output=csv')}` : `/pub${qs}&output=csv`;
-        });
+  // Modul 1: Authenticated Private Server Sync (Google Forms / Sheets API via OAuth)
+  const handleConnectGoogleAccount = async () => {
+    setIsConnectingGoogle(true);
+    setLiveUrlError(null);
+    try {
+      const result = await signInWithGoogleFormsAndSheets();
+      if (result) {
+        setGoogleUserEmail(result.user.email || result.user.displayName || 'Akun Google Terhubung');
       }
-      const editMatch = trimmed.match(/^(https:\/\/docs\.google\.com\/spreadsheets\/d\/[^/]+)\/edit/i);
-      if (editMatch) {
-        return `${editMatch[1]}/export?format=csv`;
-      }
+    } catch (err: any) {
+      setLiveUrlError(err?.message || 'Gagal menghubungkan akun Google.');
+    } finally {
+      setIsConnectingGoogle(false);
     }
-    return trimmed;
   };
 
-  const handleFetchLiveUrl = async () => {
-    const trimmed = liveUrl.trim();
+  const handleDisconnectGoogleAccount = async () => {
+    await signOutGoogleFormsAndSheets();
+    setGoogleUserEmail(null);
+  };
+
+  const handleSyncPrivateServer = async () => {
+    const trimmed = resourceInput.trim();
     if (!trimmed) {
-      setLiveUrlError('Harap masukkan URL publikasi CSV Google Sheets.');
+      setLiveUrlError('Harap masukkan tautan edit privat atau ID Google Sheets / Google Form.');
       return;
     }
+    if (trimmed.includes('2PACX-') || /\/pub(\?|html|$)/i.test(trimmed)) {
+      setLiveUrlError('Tautan publikasi web (/pub?output=csv) tidak digunakan demi privasi PII klien. Gunakan URL /edit privat atau ID file.');
+      return;
+    }
+
+    let token = getGoogleFormsAccessToken();
+    if (!token) {
+      setIsConnectingGoogle(true);
+      try {
+        const authResult = await signInWithGoogleFormsAndSheets();
+        if (!authResult) {
+          setIsConnectingGoogle(false);
+          return;
+        }
+        token = authResult.accessToken;
+        setGoogleUserEmail(authResult.user.email || authResult.user.displayName || 'Akun Google Terhubung');
+      } catch (err: any) {
+        setIsConnectingGoogle(false);
+        setLiveUrlError(err?.message || 'Otorisasi Google diperlukan untuk membaca data privat.');
+        return;
+      } finally {
+        setIsConnectingGoogle(false);
+      }
+    }
+
     setLiveUrlError(null);
     setIsFetchingLive(true);
     setFeedbackMessage(null);
 
     try {
-      const fetchTarget = normalizeGoogleSheetCsvUrl(trimmed);
-      localStorage.setItem(storageUrlKey, fetchTarget);
-      if (fetchTarget !== trimmed) {
-        setLiveUrl(fetchTarget);
+      localStorage.setItem(
+        privateSourceKey,
+        JSON.stringify({ sourceType, resourceIdOrUrl: trimmed, sheetRange: sheetRange.trim() })
+      );
+
+      const endpoint = isCalonMode
+        ? '/api/boas/calon-konselor/sync-gform'
+        : '/api/boas/formulir-klien/sync-gform';
+
+      const res = await authFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accessToken: token,
+          sourceType,
+          resourceIdOrUrl: trimmed,
+          sheetRange: sheetRange.trim() || undefined,
+          targetMode: mode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal menarik data dari Google API melalui server.');
       }
-      const res = await fetch(fetchTarget);
-      if (!res.ok) {
-        throw new Error(`Server Google merespon dengan status ${res.status}. Pastikan sheet sudah di-'Publish to web' sebagai CSV.`);
+
+      if (onSyncComplete) {
+        await onSyncComplete();
       }
-      const csvText = await res.text();
-      parseCSV(csvText, 'Tautan Live Google Sheets');
-      setActiveTab('upload'); // Switch to view parsed table
+      setFeedbackMessage({
+        type: 'success',
+        text: data.message || `Berhasil menarik ${data.pulledCount || 0} data baru ke database BOAS.`,
+      });
     } catch (err: any) {
-      setLiveUrlError(err.message || 'Gagal mengambil data live. Pastikan URL publikasi CSV valid dan dapat diakses publik.');
+      setLiveUrlError(err?.message || 'Gagal menyinkronkan data privat.');
     } finally {
       setIsFetchingLive(false);
     }
@@ -276,8 +364,8 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
               </h2>
               <p className="text-xs sm:text-sm text-purple-200">
                 {isCalonMode
-                  ? 'Baca hasil respon pendaftaran calon konselor secara lokal dari file CSV atau via Tautan Live Sheets.'
-                  : 'Baca hasil respon pendaftaran Google Form secara lokal dari file CSV atau via Tautan Live Sheets.'}
+                  ? 'Sinkronisasi privat via Google API di server atau unggah file CSV secara lokal dari komputer Anda.'
+                  : 'Sinkronisasi privat via Google API di server atau unggah file CSV secara lokal dari komputer Anda.'}
               </p>
             </div>
           </div>
@@ -316,7 +404,7 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
             }`}
           >
             <LinkIcon className="w-4 h-4" />
-            <span>Modul 1: Pengaturan Link Live Google Sheets</span>
+            <span>Modul 1: Sinkronisasi Privat Google API (Server)</span>
           </button>
         </div>
 
@@ -565,55 +653,139 @@ export const GoogleFormIntegrationModal: React.FC<GoogleFormIntegrationModalProp
             </div>
           )}
 
-          {/* TAB 2: MODUL 1 - SETTINGS & LIVE GOOGLE SHEET CSV LINK */}
+          {/* TAB 2: MODUL 1 - AUTHENTICATED PRIVATE GOOGLE API SERVER SYNC */}
           {activeTab === 'settings' && (
-            <div className="space-y-6">
-              {/* 3-Step Guide */}
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3">
-                <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-                  <FileSpreadsheet className="w-4 h-4 text-[#3E0F8D]" />
-                  <span>Cara Menyiapkan Tautan Publikasi CSV Google Sheets:</span>
-                </h4>
-                <ol className="list-decimal list-inside space-y-2 text-xs sm:text-sm text-gray-700 leading-relaxed">
-                  <li>Buka Google Form pendaftaran Anda, lalu klik tab <strong>Responses (Jawaban)</strong>.</li>
-                  <li>Klik ikon Google Sheets hijau bertuliskan <strong>"View in Sheets"</strong> (atau "Link to Sheets").</li>
-                  <li>Di Google Sheets yang terbuka, buka menu atas: <strong>File → Share (Bagikan) → Publish to web (Publikasikan ke web)</strong>.</li>
-                  <li>Ubah pilihan dropdown dari <em>"Web page"</em> menjadi <strong>"Comma-separated values (.csv)"</strong>, lalu klik <strong>Publish</strong>.</li>
-                  <li>Salin tautan yang muncul (berakhiran <code>/pub?output=csv</code>) dan tempelkan pada kolom di bawah ini.</li>
-                </ol>
+            <div className="space-y-5">
+              <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="text-xs sm:text-sm text-emerald-950 leading-relaxed">
+                  <strong>Keamanan PII Terjaga:</strong> Data Google Form/Sheets tetap bersifat <strong>privat</strong> (tidak perlu &quot;Publish to web&quot;). Server menarik respon langsung menggunakan izin baca OAuth akun Google resmi yayasan.
+                </div>
               </div>
 
-              {/* Live URL Input Box */}
-              <div className="bg-gray-50 p-5 rounded-2xl border border-gray-200 space-y-3">
-                <label className="block text-sm font-bold text-gray-800">
-                  Tautan Publikasi CSV Google Sheets:
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    value={liveUrl}
-                    onChange={(e) => setLiveUrl(e.target.value)}
-                    placeholder="https://docs.google.com/spreadsheets/d/e/2PACX-.../pub?output=csv"
-                    className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#3E0F8D] focus:outline-hidden"
-                  />
+              {/* Step 1: Google OAuth Connection */}
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-bold text-gray-900">
+                    1. Otorisasi Akun Google (Read-Only)
+                  </h4>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {googleUserEmail
+                      ? `Terhubung sebagai: ${googleUserEmail}`
+                      : 'Masuk dengan akun Google yang memiliki akses baca ke Form atau Spreadsheet terkait.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {googleUserEmail ? (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectGoogleAccount}
+                      className="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs rounded-xl transition-colors cursor-pointer"
+                    >
+                      Putuskan Akun
+                    </button>
+                  ) : null}
                   <button
-                    onClick={handleFetchLiveUrl}
-                    disabled={isFetchingLive}
-                    className="flex items-center justify-center gap-2 px-5 py-2.5 bg-[#3E0F8D] hover:bg-[#2A0864] text-white font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer disabled:opacity-50 shrink-0 shadow-sm"
+                    id="btn-connect-google-forms"
+                    type="button"
+                    onClick={handleConnectGoogleAccount}
+                    disabled={isConnectingGoogle}
+                    className="flex items-center gap-2 px-4 py-2 bg-[#3E0F8D] hover:bg-[#2A0864] text-white font-bold text-xs rounded-xl transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    <RefreshCw className={`w-4 h-4 ${isFetchingLive ? 'animate-spin' : ''}`} />
-                    <span>{isFetchingLive ? 'Menarik...' : 'Tarik Data Live'}</span>
+                    <RefreshCw className={`w-3.5 h-3.5 ${isConnectingGoogle ? 'animate-spin' : ''}`} />
+                    <span>{googleUserEmail ? 'Ganti Akun Google' : isConnectingGoogle ? 'Menghubungkan...' : 'Hubungkan Akun Google'}</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Step 2: Source & Private Resource URL */}
+              <div className="bg-gray-50 p-5 rounded-2xl border border-gray-200 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-800 mb-1.5">
+                    2. Pilih Sumber Data Privat
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSourceType('sheets')}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        sourceType === 'sheets'
+                          ? 'bg-[#3E0F8D] text-white border-[#3E0F8D]'
+                          : 'bg-white text-gray-700 border-gray-300 hover:bg-purple-50'
+                      }`}
+                    >
+                      Google Sheets Privat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSourceType('forms')}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        sourceType === 'forms'
+                          ? 'bg-[#3E0F8D] text-white border-[#3E0F8D]'
+                          : 'bg-white text-gray-700 border-gray-300 hover:bg-purple-50'
+                      }`}
+                    >
+                      Google Forms API Langsung
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-800 mb-1">
+                      {sourceType === 'sheets'
+                        ? 'Tautan Privat atau ID Google Sheets *'
+                        : 'Tautan Edit Privat atau ID Google Form *'}
+                    </label>
+                    <input
+                      id="private-google-resource-input"
+                      type="text"
+                      value={resourceInput}
+                      onChange={(e) => setResourceInput(e.target.value)}
+                      placeholder={
+                        sourceType === 'sheets'
+                          ? 'https://docs.google.com/spreadsheets/d/1AbC.../edit atau ID spreadsheet'
+                          : 'https://docs.google.com/forms/d/1XyZ.../edit atau ID form'
+                      }
+                      className="w-full px-4 py-2.5 text-xs sm:text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#3E0F8D] focus:outline-hidden"
+                    />
+                  </div>
+
+                  {sourceType === 'sheets' && (
+                    <div>
+                      <label className="block text-xs font-bold text-gray-800 mb-1">
+                        Nama Tab Sheet / Range (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={sheetRange}
+                        onChange={(e) => setSheetRange(e.target.value)}
+                        placeholder="Contoh: Form Responses 1 (kosongkan untuk tab pertama otomatis)"
+                        className="w-full px-4 py-2 text-xs bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#3E0F8D] focus:outline-hidden"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      id="btn-sync-private-google-server"
+                      type="button"
+                      onClick={handleSyncPrivateServer}
+                      disabled={isFetchingLive || isConnectingGoogle}
+                      className="flex items-center justify-center gap-2 px-5 py-2.5 bg-[#3E0F8D] hover:bg-[#2A0864] text-white font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer disabled:opacity-50 shadow-sm"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isFetchingLive ? 'animate-spin' : ''}`} />
+                      <span>{isFetchingLive ? 'Menyinkronkan di Server...' : 'Sinkronkan ke Server Sekarang'}</span>
+                    </button>
+                  </div>
+                </div>
+
                 {liveUrlError && (
                   <p className="text-xs font-semibold text-rose-600 flex items-center gap-1.5 mt-1">
-                    <AlertCircle className="w-4 h-4" />
+                    <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{liveUrlError}</span>
                   </p>
                 )}
-                <p className="text-xs text-gray-500">
-                  Tautan ini akan tersimpan di peramban Anda sehingga Anda dapat menarik respon terbaru sewaktu-waktu dengan satu klik.
-                </p>
               </div>
             </div>
           )}

@@ -1463,11 +1463,14 @@ export const FormulirKlienView: React.FC<FormulirKlienViewProps> = ({
         />
       )}
 
-      {/* Google Form Integration Modal (Modul 1: Live URL & Modul 2: Local CSV Upload) */}
+      {/* Google Form Integration Modal (Modul 1: Server Private API Sync & Modul 2: Local CSV Upload) */}
       <GoogleFormIntegrationModal
         isOpen={isGFormModalOpen}
         onClose={() => setIsGFormModalOpen(false)}
         onImportToDatabase={handleImportGFormRecords}
+        onSyncComplete={async () => {
+          await onSyncGForm();
+        }}
         onScheduleClient={onScheduleClient}
       />
     </div>
