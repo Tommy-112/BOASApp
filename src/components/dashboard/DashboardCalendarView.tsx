@@ -920,18 +920,18 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
   };
 
   return (
-    <div className="space-y-6" onMouseUp={handleSlotMouseUp}>
+    <div className="space-y-4" onMouseUp={handleSlotMouseUp}>
       {/* System Status Summary Card */}
-      <div className="bg-white rounded-2xl border border-purple-200/80 shadow-sm overflow-hidden">
-        <div className="px-4 sm:px-6 py-3 bg-purple-50/70 border-b border-purple-100 flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-white rounded-2xl border border-purple-100 shadow-xs overflow-hidden">
+        <div className="px-3.5 sm:px-5 py-2 bg-purple-50/70 border-b border-purple-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[#3E0F8D]" />
-            <h2 className="text-xs sm:text-sm font-extrabold text-[#3E0F8D] uppercase tracking-wider">
+            <Activity className="w-3.5 h-3.5 text-[#3E0F8D]" />
+            <h2 className="text-[11px] sm:text-xs font-extrabold text-[#3E0F8D] uppercase tracking-wider">
               Ringkasan Status Sistem ({appMode})
             </h2>
           </div>
           <span
-            className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg border ${
+            className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg border ${
               systemSummary.recentAlerts.count > 0
                 ? 'bg-rose-50 text-rose-700 border-rose-200'
                 : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -939,41 +939,43 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
           >
             {systemSummary.recentAlerts.count > 0 ? (
               <>
-                <AlertTriangle className="w-3.5 h-3.5" />
+                <AlertTriangle className="w-3 h-3" />
                 <span>{systemSummary.recentAlerts.count} Peringatan Perlu Tinjauan</span>
               </>
             ) : (
               <>
-                <CheckCircle2 className="w-3.5 h-3.5" />
+                <CheckCircle2 className="w-3 h-3" />
                 <span>Semua Sistem Terkendali</span>
               </>
             )}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-purple-100/70">
           {/* Active Sessions */}
           <button
             type="button"
             onClick={() => onNavigateToTab?.(systemSummary.activeSessions.targetTab)}
             disabled={!onNavigateToTab}
-            className={`p-4 sm:px-6 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors ${
+            className={`px-3.5 sm:px-5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors ${
               onNavigateToTab ? 'hover:bg-purple-50/40 cursor-pointer' : 'cursor-default'
             }`}
           >
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Sesi Aktif
-              </p>
-              <p className="text-2xl sm:text-3xl font-black text-[#3E0F8D] tabular-nums mt-0.5">
-                {systemSummary.activeSessions.count}
-              </p>
-              <p className="text-xs text-slate-500 mt-1 truncate">
+              <div className="flex items-baseline gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Sesi Aktif
+                </p>
+                <span className="text-lg sm:text-xl font-black text-[#3E0F8D] tabular-nums leading-none">
+                  {systemSummary.activeSessions.count}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                 {systemSummary.activeSessions.subtext}
               </p>
             </div>
-            <div className="w-11 h-11 rounded-xl bg-purple-100 text-[#3E0F8D] flex items-center justify-center shrink-0">
-              <CalendarCheck className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-purple-100 text-[#3E0F8D] flex items-center justify-center shrink-0">
+              <CalendarCheck className="w-4 h-4" />
             </div>
           </button>
 
@@ -982,23 +984,25 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
             type="button"
             onClick={() => onNavigateToTab?.(systemSummary.pendingTasks.targetTab)}
             disabled={!onNavigateToTab}
-            className={`p-4 sm:px-6 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors ${
+            className={`px-3.5 sm:px-5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors ${
               onNavigateToTab ? 'hover:bg-amber-50/40 cursor-pointer' : 'cursor-default'
             }`}
           >
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Tugas Tertunda
-              </p>
-              <p className="text-2xl sm:text-3xl font-black text-amber-600 tabular-nums mt-0.5">
-                {systemSummary.pendingTasks.count}
-              </p>
-              <p className="text-xs text-slate-500 mt-1 truncate">
+              <div className="flex items-baseline gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Tugas Tertunda
+                </p>
+                <span className="text-lg sm:text-xl font-black text-amber-600 tabular-nums leading-none">
+                  {systemSummary.pendingTasks.count}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                 {systemSummary.pendingTasks.subtext}
               </p>
             </div>
-            <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-              <Clock className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4" />
             </div>
           </button>
 
@@ -1007,36 +1011,38 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
             type="button"
             onClick={() => onNavigateToTab?.(systemSummary.recentAlerts.targetTab)}
             disabled={!onNavigateToTab}
-            className={`p-4 sm:px-6 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors ${
+            className={`px-3.5 sm:px-5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors ${
               onNavigateToTab ? 'hover:bg-rose-50/40 cursor-pointer' : 'cursor-default'
             }`}
           >
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Peringatan Terbaru
-              </p>
-              <p
-                className={`text-2xl sm:text-3xl font-black tabular-nums mt-0.5 ${
-                  systemSummary.recentAlerts.count > 0 ? 'text-rose-600' : 'text-emerald-600'
-                }`}
-              >
-                {systemSummary.recentAlerts.count}
-              </p>
-              <p className="text-xs text-slate-500 mt-1 truncate">
+              <div className="flex items-baseline gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Peringatan Terbaru
+                </p>
+                <span
+                  className={`text-lg sm:text-xl font-black tabular-nums leading-none ${
+                    systemSummary.recentAlerts.count > 0 ? 'text-rose-600' : 'text-emerald-600'
+                  }`}
+                >
+                  {systemSummary.recentAlerts.count}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                 {systemSummary.recentAlerts.subtext}
               </p>
             </div>
             <div
-              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                 systemSummary.recentAlerts.count > 0
                   ? 'bg-rose-100 text-rose-600'
                   : 'bg-emerald-100 text-emerald-600'
               }`}
             >
               {systemSummary.recentAlerts.count > 0 ? (
-                <AlertTriangle className="w-5 h-5" />
+                <AlertTriangle className="w-4 h-4" />
               ) : (
-                <CheckCircle2 className="w-5 h-5" />
+                <CheckCircle2 className="w-4 h-4" />
               )}
             </div>
           </button>
@@ -1044,38 +1050,38 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
       </div>
 
       {/* Top Banner / Header */}
-      <div className="bg-gradient-to-r from-[#3E0F8D] via-[#5C16C5] to-[#9564DD] rounded-2xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden">
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start space-x-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-white flex items-center justify-center shadow-md p-1.5 border border-purple-200 shrink-0">
+      <div className="bg-gradient-to-r from-[#3E0F8D] via-[#5C16C5] to-[#9564DD] rounded-2xl p-4 sm:px-5 sm:py-4 text-white shadow-md relative overflow-hidden">
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          <div className="flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-md p-1 border border-purple-200 shrink-0">
               {appMode === 'BOAS' ? (
                 <img
                   src="/assets/boas-logo.jpeg"
                   alt="Logo BOAS Peduli Generasi"
-                  className="w-9 h-9 object-contain rounded-lg shrink-0"
+                  className="w-8 h-8 object-contain rounded-lg shrink-0"
                 />
               ) : (
                 <img
                   src="/assets/ruth-logo.jpeg"
                   alt="Logo Yayasan Rumah Tumbuh Harapan Bandung"
-                  className="w-9 h-9 object-contain rounded-lg shrink-0"
+                  className="w-8 h-8 object-contain rounded-lg shrink-0"
                 />
               )}
             </div>
             <div>
-              <div className="inline-flex items-center space-x-2 px-3 py-0.5 rounded-full bg-white/10 text-white text-xs font-semibold mb-1">
+              <div className="inline-flex items-center space-x-2 px-2.5 py-0.5 rounded-full bg-white/10 text-white text-[11px] font-semibold mb-0.5">
                 {appMode === 'BOAS' ? (
                   <span>BOAS Peduli Generasi • Visual Penjadwalan Klien</span>
                 ) : (
                   <span>Yayasan RUTH Bandung • Jadwal Shift Pengasuh (24 Jam)</span>
                 )}
               </div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight">
+              <h1 className="text-lg sm:text-xl font-black tracking-tight">
                 {appMode === 'BOAS'
                   ? 'Kalender Bulanan Penjadwalan Klien'
                   : 'Kalender Mingguan Shift RUTH (Detail Jadwal)'}
               </h1>
-              <p className="text-xs sm:text-sm text-purple-100 mt-0.5 max-w-xl">
+              <p className="text-xs text-purple-100 mt-0.5 max-w-xl">
                 {appMode === 'BOAS'
                   ? 'Terhubung langsung ke tab Penjadwalan Klien.'
                   : 'Kalendar visual seluruh shift kerja, penugasan bayi 24 jam, dan status kehadiran.'}
@@ -1084,10 +1090,10 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
           </div>
 
           {/* Quick Metrics */}
-          <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
+          <div className="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
             {appMode === 'BOAS' ? (
-              <div className="bg-white/10 backdrop-blur-xs rounded-xl px-4 py-2.5 text-center border border-white/15">
-                <span className="block text-2xl font-black text-[#E4DA72] tabular-nums tracking-tight">
+              <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3.5 py-2 text-center border border-white/15">
+                <span className="block text-xl font-black text-[#E4DA72] tabular-nums tracking-tight leading-tight">
                   {currentMonthSchedules.length}
                 </span>
                 <span className="text-[10px] text-purple-200 uppercase font-semibold tracking-wider">
@@ -1096,24 +1102,24 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
               </div>
             ) : (
               <>
-                <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3.5 py-2.5 text-center border border-white/15">
-                  <span className="block text-2xl font-black text-[#E4DA72] tabular-nums tracking-tight">
+                <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3 py-2 text-center border border-white/15">
+                  <span className="block text-xl font-black text-[#E4DA72] tabular-nums tracking-tight leading-tight">
                     {jadwalPengasuh.length}
                   </span>
                   <span className="text-[10px] text-purple-200 uppercase font-semibold tracking-wider">
                     Total Shift
                   </span>
                 </div>
-                <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3.5 py-2.5 text-center border border-white/15">
-                  <span className="block text-2xl font-black text-white tabular-nums tracking-tight">
+                <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3 py-2 text-center border border-white/15">
+                  <span className="block text-xl font-black text-white tabular-nums tracking-tight leading-tight">
                     {dataBayi.length}
                   </span>
                   <span className="text-[10px] text-purple-200 uppercase font-semibold tracking-wider">
                     Bayi Terdaftar
                   </span>
                 </div>
-                <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3.5 py-2.5 text-center border border-white/15">
-                  <span className="block text-2xl font-black text-white tabular-nums tracking-tight">
+                <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3 py-2 text-center border border-white/15">
+                  <span className="block text-xl font-black text-white tabular-nums tracking-tight leading-tight">
                     {dataPengasuh.length}
                   </span>
                   <span className="text-[10px] text-purple-200 uppercase font-semibold tracking-wider">
@@ -1136,7 +1142,7 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
           }`}
         >
           {/* Controls Bar */}
-          <div className="p-3 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-gray-100">
+          <div className="p-3.5 sm:px-5 sm:py-4 flex flex-wrap items-center justify-between gap-3 border-b border-gray-100">
             <div className="flex items-center space-x-3">
               <div className="p-2 sm:p-2.5 rounded-xl bg-purple-50 text-[#3E0F8D] shrink-0">
                 <CalendarIcon className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -1862,23 +1868,23 @@ export const DashboardCalendarView: React.FC<DashboardCalendarViewProps> = ({
           )}
 
           {/* Controls Bar */}
-          <div className="bg-white rounded-2xl shadow-xs border border-purple-100 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl shadow-xs border border-purple-100 p-3.5 sm:px-5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center space-x-3">
-              <div className="p-2.5 rounded-xl bg-purple-50 text-[#3E0F8D]">
-                <CalendarDays className="w-5 h-5" />
+              <div className="p-2 sm:p-2.5 rounded-xl bg-purple-50 text-[#3E0F8D] shrink-0">
+                <CalendarDays className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-gray-900">
                   Minggu: {weekDays[0].toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} -{' '}
                   {weekDays[6].toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
                 </h2>
-                <p className="text-xs text-gray-500">
+                <p className="text-[11px] sm:text-xs text-gray-500">
                   Tinjauan Roster Shift Pengasuhan & Alokasi Asuhan Bayi (Wajib Penuh 24 Jam: 00:00 - 24:00)
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={goToToday}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-purple-200 text-[#3E0F8D] hover:bg-purple-50 transition-colors cursor-pointer"
